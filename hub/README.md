@@ -126,25 +126,12 @@ branche de test. Sur Mac, double-cliquer `serveur.command` à la racine.
 Les lanceurs ouvrent le navigateur après réservation du port ; aucun délai
 manuel n'est nécessaire. [Guide Mac de la version intégrée](../docs/ESSAIS_MAC_TEST_INTEGRATION.md).
 
-Pour partager le hub, on donne le dossier `app/` complet. Il embarque dans
-`app/python/` un Python 3.12 pour Windows 64 bits (build
-*python-build-standalone*, licence PSF, `LICENSE.txt` inclus) où Flask et
-Pillow sont déjà installés : le poste qui le reçoit n'a rien à installer et
-n'a pas besoin de réseau, `serveur.bat` suffit. Les roues (`.whl`) de Flask,
-Pillow et leurs dépendances sont gardées dans `app/python/wheels/` ; si un
-jour il fallait les réinstaller sur un poste sans réseau :
-
-```
-app\python\python.exe -m pip install --no-index --find-links app\python\wheels flask pillow
-```
-
-`serveur.bat` fait cet essai tout seul s'il ne trouve pas Flask, et ne tente
-le réseau qu'en dernier. `app/python/` est hors dépôt (`.gitignore`) : il pèse
-une centaine de Mo et se refait avec les deux commandes ci-dessus. Les données
-se créent à côté d'`app/`, dans le dossier parent. Il n'écoute que sur la
-boucle locale et n'a **aucun compte** : la protection est celle du poste et de
-la session Windows, comme pour le fichier de base lui-même. Ne pas le lier à
-`0.0.0.0` avant d'avoir ajouté une authentification.
+Pour Windows, préparer le lot complet et les roues compatibles selon le
+[guide d’installation DSI du CHU de Bordeaux](../docs/INSTALLATION_WINDOWS_DSI_CHU_BORDEAUX.md).
+Le lanceur crée `app/.venv-windows/` sur le poste et installe les dépendances
+depuis `app/python/wheels/` hors ligne. Les données se créent dans le dossier
+parent d’`app/` par défaut. Le serveur écoute sur la boucle locale et la
+protection du hub et de la base repose sur le poste et la session Windows.
 
 Ce qu'il ajoute à la page de gestion :
 
@@ -183,7 +170,7 @@ fichier.
 
 ### Dépendance
 
-Flask (qui amène Jinja2). `serveur.bat` propose de l'installer s'il manque.
+Flask (qui amène Jinja2) et Pillow. `serveur.bat` les installe depuis les roues locales.
 `ingest.py` reste en bibliothèque standard seule et continue de fonctionner
 sans serveur : le mode hors ligne n'est jamais perdu.
 

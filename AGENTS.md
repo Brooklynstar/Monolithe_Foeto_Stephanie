@@ -39,6 +39,7 @@
 
 ## **5. Validation des développements**
 
+- Appeler le sous-agent « Relecteur du compte rendu » (`relecteur_compte_rendu`) dès que l’utilisatrice demande de lancer le relecteur, de relire le compte rendu ou d’en vérifier ou harmoniser la mise en forme, y compris pour une nouvelle rubrique. Reconnaître les formulations équivalentes. Chaque appel déclenche la relecture du compte rendu complet et la correction de sa mise en forme.
 - Tester systématiquement les fonctionnalités modifiées.
 - Vérifier l’absence de régression sur les fonctionnalités existantes.
 - Tester l’ensemble du circuit des données, de la saisie jusqu’à la génération du compte rendu, lorsque la modification le concerne.

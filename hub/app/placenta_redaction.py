@@ -56,12 +56,14 @@ def choix_bruts(valeur):
 COMPOSITION_TROIS_VAISSEAUX = re.compile(r'deux artères(?: et)? une veine', re.I)
 
 
-def macroscopie(valeurs, position, nombre, *, paree=False):
-    return [ligne for _, lignes in macroscopie_sections(valeurs, position, nombre, paree=paree, modele_word=False)
-            for ligne in lignes]
+def macroscopie(valeurs, position, nombre, *, paree=False, bcba_separes=False):
+    sections = macroscopie_sections(valeurs, position, nombre, paree=paree, modele_word=False,
+                                    bcba_separes=bcba_separes)
+    return [ligne for _, lignes in sections for ligne in lignes]
 
 
-def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None, modele_word=True):
+def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None, modele_word=True,
+                         bcba_separes=False):
     def valeur_mesuree(cle):
         n = nombre(valeurs.get(cle))
         return format(n, '.15g').replace('.', ',') if n is not None and n >= 0 else ''
@@ -140,6 +142,8 @@ def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None,
         insertion_membranes = 'd’insertion ' + insertion_membranes.lower() + suite
     if constat_membranes := ', '.join(filter(None, (aspect_membranes, insertion_membranes))):
         lignes.append(phrase('Les membranes sont ' + constat_membranes))
+    if bcba_separes:
+        ajouter_remarque('releve_membranes_aspect_autre', 'Aspect des membranes')
     ajouter_remarque('releve_remarques_membranes', 'Membranes')
     sections.append(('Membranes', lignes))
 
@@ -178,6 +182,8 @@ def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None,
         lignes.append(phrase(f'{sujet} est {spiralisation}' + (f', comportant {particularites}' if particularites else '')))
     elif particularites:
         lignes.append(phrase(f'{sujet} présente {particularites}'))
+    if bcba_separes:
+        ajouter_remarque('releve_cordon_particularites_autre', 'Particularités du cordon')
     ajouter_remarque('releve_remarques_cordon', 'Cordon')
     sections.append(('Cordon', lignes))
 
@@ -244,6 +250,8 @@ def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None,
     elif n or taille:
         lesion = f'{n} kystes trophoblastiques' if n and n != '1' else 'un kyste trophoblastique'
         axe = f' de {taille} cm de grand axe' if taille else ''
+        if axe and bcba_separes and n and n != '1':
+            axe += ' maximal'
         if modele_word:
             presence.append(('de ' if n and n != '1' else 'd’') + lesion + axe)
         else:
@@ -264,19 +272,32 @@ def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None,
 
     lignes = []
     nidf = valeurs.get('releve_nidf')
-    if nidf == 'Non':
-        lignes.append('Absence de NIDF.')
-    elif nidf == 'Oui':
-        pct = nombre(valeurs.get('releve_nidf_pct'))
-        proportion = f' évaluée à {format(pct, ".15g").replace(".", ",")}%' if pct is not None and 0 <= pct <= 100 else ''
-        lignes.append(f'Présence de NIDF{proportion}.')
+    if bcba_separes and 'releve_nidf_volume_pct' in valeurs:
+        volume = nombre(valeurs['releve_nidf_volume_pct'])
+        if volume == 0:
+            lignes.append('Absence de NIDF.')
+        elif volume is not None and 0 < volume <= 100:
+            pourcentage = format(volume, '.15g').replace('.', ',')
+            lignes.append(f'Présence de NIDF sur {pourcentage} % du volume.')
+    else:
+        nombre_nidf = None if bcba_separes else nombre(valeurs.get('releve_nidf_nombre'))
+        n = str(int(nombre_nidf)) if nombre_nidf is not None and nombre_nidf >= 0 and nombre_nidf == int(nombre_nidf) else ''
+        taille = '' if bcba_separes else valeur_mesuree('releve_nidf_taille')
+        if n == '0' or (nidf == 'Non' and not (n or taille)):
+            lignes.append('Absence de NIDF.')
+        elif n or taille or nidf == 'Oui':
+            pct = nombre(valeurs.get('releve_nidf_pct')) if nidf == 'Oui' else None
+            proportion = f' évaluée à {format(pct, ".15g").replace(".", ",")}%' if pct is not None and 0 <= pct <= 100 else ''
+            mesures = liste([v for v in (f'nombre : {n}' if n else '', f'taille : {taille} cm' if taille else '') if v])
+            lignes.append(f'Présence de NIDF{proportion}' + (f' ({mesures}).' if mesures else '.'))
     sections.append(('NIDF', lignes))
 
     lignes = []
-    ajouter_remarque('releve_remarques_tranches', 'Tranches de section')
+    ajouter_remarque('releve_remarques_tranches', 'Remarque sur les tranches' if bcba_separes else 'Tranches de section')
     commentaire = valeurs.get('releve_commentaires_macro')
     if isinstance(commentaire, str) and commentaire.strip():
-        lignes.append(phrase(f'Commentaires : {commentaire.strip()}'))
+        titre_commentaire = 'Remarques macroscopiques' if bcba_separes else 'Commentaires'
+        lignes.append(phrase(f'{titre_commentaire} : {commentaire.strip()}'))
     sections.append(('Remarques', lignes))
 
     lignes = []

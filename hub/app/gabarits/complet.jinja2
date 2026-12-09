@@ -1,5 +1,5 @@
 {# titre: Compte rendu complet #}
-{# version: 3.5.0 #}
+{# version: 3.6.0 #}
 {# format: html #}
 {% from 'placenta_rubriques.inc' import rubrique_placenta, titre_placenta %}
 {%- macro serie_horizontale(serie) -%}
@@ -25,19 +25,22 @@
 {% for renvoi, reference in references %}{% if not loop.first %} · {% endif %}<sup>{{ renvoi }}</sup> {{ reference }}{% endfor %}
 </p>{% endif %}
 {%- endmacro -%}
-{%- macro bloc(section, niveau=2, espacer=true) -%}
+{%- macro bloc(section, niveau=2, espacer=true, placenta=false) -%}
 {% if section.paragraphes is defined -%}
 {{ rubrique_placenta(section, niveau) }}
 {% else %}
 {% if section.titre_placenta_word %}
+<section style="font:11pt Calibri,Arial,sans-serif;text-align:justify;white-space:normal">
 {{ titre_placenta(niveau) }}
+{% elif section.titre and placenta %}<h{{ niveau }} style="font:inherit;text-decoration:underline;margin:5pt 0 2pt;break-after:avoid;page-break-after:avoid">{{ section.titre }}</h{{ niveau }}>
 {% elif section.titre %}<h{{ niveau }} style="font: bold {{ '12' if niveau == 2 else '10' }}pt Arial,sans-serif;margin:{{ '12' if espacer else '5' }}pt 0 2pt;break-after:avoid;page-break-after:avoid">{{ section.titre }}</h{{ niveau }}>{% endif %}
 {% for ligne in section.lignes %}<p style="margin:0 0 2pt;white-space:pre-line">{{ ligne }}</p>{% endfor %}
 {% if section.mesures %}
 {% set compact = (section.biometrie | default(false)) or section.titre == 'Poids des organes' %}
 {{ tableau(section.mesures, section.references_mesures, compact) }}
 {% endif %}
-{% for sous in section.sous %}{{ bloc(sous, [niveau + 1, 5] | min, (not loop.first or section.lignes or section.mesures)) }}{% endfor %}
+{% for sous in section.sous %}{{ bloc(sous, [niveau + 1, 5] | min, (not loop.first or section.lignes or section.mesures), placenta or section.titre_placenta_word) }}{% endfor %}
+{% if section.titre_placenta_word %}</section>{% endif %}
 {% endif %}
 {%- endmacro -%}
 {%- macro administratif(section) -%}
@@ -60,10 +63,14 @@
 <article style="font:10pt/1.35 Arial,sans-serif;white-space:normal;color:#171717">
 <div style="font:12pt/1.15 'Times New Roman',serif">
 <h1 style="font:bold 16pt Arial,sans-serif;margin:0 0 4pt">Compte rendu d’examen fœtopathologique</h1>
-<p style="margin:0">Dossier n° {{ dossier }}{% if terme.sa is not none %} · {{ terme.texte }}{% endif %}</p>
+{% set terme_entete = terme_complet | default(terme) %}
+{% set clinique_placenta = (placenta_gemellaire or placenta_formulaire or {}).clinique | default({}) %}
+{% set identite_entete = clinique_placenta.identite | default(identite) %}
+{% set circuit_entete = clinique_placenta.circuit | default(circuit) %}
+<p style="margin:0">Dossier n° {{ dossier }}{% if terme_entete.sa is not none %} · {{ terme_entete.texte }}{% endif %}</p>
 {% if demonstration %}<p style="margin:0">Cas de démonstration</p>{% endif %}
-{% if not demonstration and (identite.nom_mere or identite.prenom_mere) %}<p style="margin:0">Mère : {{ identite.nom_mere or '' }} {{ identite.prenom_mere or '' }}.</p>{% endif %}
-{% if circuit.date_examen %}<p style="margin:0">Examen du {{ date_variable(circuit.date_examen) }}.</p>{% endif %}
+{% if not demonstration and (identite_entete.nom_mere or identite_entete.prenom_mere) %}<p style="margin:0">Mère : {{ identite_entete.nom_mere or '' }} {{ identite_entete.prenom_mere or '' }}.</p>{% endif %}
+{% if circuit_entete.date_examen and circuit_entete.date_examen != 'err' %}<p style="margin:0">Examen du {{ circuit_entete.date_examen if circuit_entete.date_examen is string else date_variable(circuit_entete.date_examen) }}.</p>{% endif %}
 </div>
 {% for section in complet_sections() %}{{ administratif(section) if section.administratif else bloc(section) }}{% endfor %}
 </article>

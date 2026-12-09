@@ -85,13 +85,18 @@ def bloc(titre, lignes_=(), sous=(), mesures=(), *, administratif=False):
 
 
 def texte_clinique(ctx):
-    issue, atcd, obs, grossesse = ((ctx['admin'].get(k) or {}) for k in ('issue', 'atcd_mat', 'atcd_obs', 'grossesse'))
+    gemellaire = ctx.get('placenta_gemellaire')
+    bcba_separes = bool(gemellaire and gemellaire['configuration'] == 'bcba_separes')
+    rapport_placenta = gemellaire or ctx.get('placenta_formulaire')
+    donnees = rapport_placenta['clinique'] if rapport_placenta else ctx['admin']
+    issue, atcd, obs, grossesse = ((donnees.get(k) or {}) for k in ('issue', 'atcd_mat', 'atcd_obs', 'grossesse'))
     type_issue = {'IMG': 'Interruption médicale de grossesse', 'MFIU': 'Mort fœtale', 'MF': 'Mort fœtale',
                   'FCS': 'Avortement spontané', 'FCT': 'Fausse couche tardive'}.get(
                       issue.get('type_issue'), issue.get('type_issue'))
-    sa, jours = ctx['terme']['sa'], ctx['terme'].get('j')
+    terme_compte_rendu = ctx.get('terme_complet', ctx['terme'])
+    sa, jours = terme_compte_rendu['sa'], terme_compte_rendu.get('j')
     terme = f'{sa} SA' if sa is not None else ''
-    if terme and jours:
+    if terme and (jours or (gemellaire and jours is not None)):
         terme += f' + {jours} ' + ('jour' if jours in (1, '1') else 'jours')
     abo = texte(atcd.get('groupe_sanguin'))
     rhesus = texte(atcd.get('rhesus'))
@@ -105,26 +110,38 @@ def texte_clinique(ctx):
     consanguinite = ' — '.join(filter(None, (libelle_consanguinite,
                                           texte(atcd.get('consanguinite_detail')))))
     fcs = obs.get('fcs')
-    fcs = ' — '.join(filter(None, (str(fcs) if fcs in ('1', '2', 1, 2) else '',
+    fcs = ' — '.join(filter(None, (placenta_liaison.texte_clinique(fcs) if gemellaire or fcs in ('1', '2', 1, 2) else '',
                                  texte(obs.get('fcs_detail')))))
     ddg = grossesse.get('ddg') or {}
     gestite = ' '.join(f'{initiale}{obs[cle]}' for initiale, cle in [('G', 'gestite'), ('P', 'parite')]
-                      if obs.get(cle) is not None)
-    date = '/'.join(map(str, [ddg[k] for k in ('jour', 'mois', 'annee') if ddg.get(k)]))
+                      if obs.get(cle) is not None and (not gemellaire or placenta_liaison.renseigne(obs[cle])))
+    date = placenta_liaison.texte_clinique(ddg) if rapport_placenta else '/'.join(
+        map(str, [ddg[k] for k in ('jour', 'mois', 'annee') if ddg.get(k)]))
     voie = {'VB': 'Accouchement voie basse', 'VB_INSTR': 'Accouchement voie basse instrumentale',
             'CESARIENNE': 'Accouchement par césarienne', 'ASPIRATION': 'Aspiration / curetage',
             'INCONNUE': 'Voie d’accouchement inconnue'}.get(issue.get('voie'))
-    issue_terme = (type_issue + (f' à {terme}' if terme else '')) if type_issue else ''
+    issue_terme = (type_issue + (f' à {terme}' if terme else '')) if type_issue else (
+        f'Terme : {terme}' if rapport_placenta and terme else '')
     fdr = atcd.get('fdr') or {}
     risques = [label for cle, label in (('hta', 'HTA'), ('diabete', 'Diabète'), ('tabac', 'Tabac'), ('alcool', 'Alcool'))
                if str(fdr.get(cle)).lower() in ('true', '1', 'oui')]
+    if gemellaire and fdr.get('autre') is True:
+        autre = placenta_liaison.autre_risque_maternel(atcd, bcba_separes)
+        risques.append(autre[:1].upper() + autre[1:])
+    autres_antecedents = []
+    libelle_fcs = 'ATCD FCS' if bcba_separes else 'Antécédents FCS'
+    libelle_ivg = 'ATCD IVG' if bcba_separes else 'Antécédents d’IVG'
+    if gemellaire:
+        for cle, label in (('ivg', libelle_ivg), ('autre', 'Autre')):
+            if valeur := placenta_liaison.texte_clinique(obs.get(cle)):
+                autres_antecedents.append(f'{label} : {valeur}')
     commentaire = texte(atcd.get('fdr_commentaire'))
     contexte = phrase(grossesse.get('contexte_clinique'))
     antecedents = lignes(*texte(atcd.get('atcd_medicaux')).splitlines())
     paragraphes = lignes(
         ' '.join(lignes(issue_terme, voie)),
         f'Date de début de grossesse : {date}' if date else '',
-        ' '.join(lignes(gestite, f'Antécédents FCS : {fcs}' if fcs else '')),
+        ' '.join(lignes(gestite, f'{libelle_fcs} : {fcs}' if fcs else '', *autres_antecedents)),
         ' '.join(lignes(f'Groupe sanguin : {groupe}' if groupe else '',
                         f'Consanguinité : {consanguinite}' if consanguinite else '')),
     )
@@ -138,11 +155,17 @@ def texte_clinique(ctx):
     )
     if contexte:
         paragraphes.append({'intitule': 'Contexte clinique', 'texte': contexte})
-    return paragraphes + lignes(*(item.get('texte') for item in grossesse.get('chronologie') or []))
+    paragraphes += lignes(*(item.get('texte') for item in grossesse.get('chronologie') or []))
+    if rapport_placenta:
+        paragraphes.extend(placenta_liaison.renseignements_cliniques(
+            donnees, gemellaire=bool(gemellaire), complement=True))
+    return paragraphes
 
 
 def prenatal(ctx):
     donnees, grossesse = ctx['prenatal'], ctx['grossesse']
+    if rapport_placenta := ctx.get('placenta_gemellaire') or ctx.get('placenta_formulaire'):
+        grossesse = rapport_placenta['clinique'].get('grossesse') or {}
     resultats = []
     risque = grossesse.get('risque_t21')
     marqueurs = [f'{label} {nombre(grossesse[cle])} MoM'
@@ -390,17 +413,39 @@ def alertes(ctx, donnees_placenta):
 def placenta_bloc(ctx):
     gemellaire = ctx.get('placenta_gemellaire')
     if gemellaire:
-        placentas = [
-            bloc(f'Placenta {i}', sous=[
-                bloc('Macroscopie', plac['macroscopie']),
-                bloc('Microscopie', plac['microscopie']),
+        if gemellaire.get('configuration') == 'bcba_separes':
+            macroscopies = [
+                bloc(f'Placenta jumeau {i}', plac['macroscopie'])
+                for i, plac in enumerate(gemellaire['placentas'], 1)
+            ]
+            if gemellaire.get('echantillonnage'):
+                macroscopies.append(bloc('', [gemellaire['echantillonnage']]))
+            microscopies = [
+                bloc(f'Jumeau {i}', plac['microscopie'], sous=[
+                    bloc('Étude immunohistochimique', plac['immunohistochimie']),
+                ])
+                for i, plac in enumerate(gemellaire['placentas'], 1)
+            ]
+            section = bloc('Placenta', sous=[
+                bloc('Macroscopie', sous=macroscopies),
+                bloc('Microscopie', sous=microscopies),
+                bloc('Conclusion placentaire', gemellaire['conclusion']),
             ])
-            for i, plac in enumerate(gemellaire['placentas'], 1)
-        ]
-        return bloc('Placenta', sous=[
-            bloc('Ensemble placentaire', [*gemellaire['ensemble'], gemellaire.get('distance')]),
-            *placentas, bloc('Conclusion placentaire', gemellaire['conclusion']),
-        ])
+        else:
+            placentas = [
+                bloc(f'Placenta {i}', sous=[
+                    bloc('Macroscopie', plac['macroscopie']),
+                    bloc('Microscopie', plac['microscopie']),
+                ])
+                for i, plac in enumerate(gemellaire['placentas'], 1)
+            ]
+            section = bloc('Placenta', sous=[
+                bloc('Ensemble placentaire', [*gemellaire['ensemble'], gemellaire.get('distance')]),
+                *placentas, bloc('Conclusion placentaire', gemellaire['conclusion']),
+            ])
+        if section:
+            section['titre_placenta_word'] = True
+        return section
     sections = {s['titre']: s for s in (ctx['placenta_formulaire'] or {}).get('sections', [])}
     macro = sections.get('Macroscopie', {})
     micro = sections.get('Microscopie', {})

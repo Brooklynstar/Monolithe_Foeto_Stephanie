@@ -547,7 +547,8 @@ def contexte(cx, numero, refs: biometrie.References, modules_attendus):
                      "maceration": maceration,
                      "ouverture_at": aut.get("ouverture_at")},
         "placenta_formulaire": placenta_liaison.compte_rendu(cx, numero, (s.get("placenta") or {}).get("donnees", {})),
-        "placenta_gemellaire": placenta_gemellaire.compte_rendu((s.get("placenta_gemellaire") or {}).get("donnees", {})),
+        "placenta_gemellaire": placenta_gemellaire.compte_rendu(
+            (s.get("placenta_gemellaire") or {}).get("donnees", {}), admin),
         "placenta": {**_placenta(plac), "percentiles":percentiles_placenta.document(plac,sa)},
         "micro": _micro(mic),
         "grilles": grilles,
@@ -580,6 +581,12 @@ def contexte(cx, numero, refs: biometrie.References, modules_attendus):
     ctx['conclusion_clinique'] = clinique[0] if clinique else (
         cr_complet.texte(admin.get('conclusion_clinique')) or cr_complet.texte(issue.get('conclusion_clinique'))
         or cr_complet.texte(aut.get('conclusion_clinique')))
+    rapport_placenta = ctx['placenta_gemellaire'] or ctx['placenta_formulaire']
+    if rapport_placenta:
+        sa_placenta, jours_placenta = placenta_liaison.terme_clinique(rapport_placenta['clinique'])
+        if sa_placenta is not None:
+            ctx['terme_complet'] = {'sa': sa_placenta, 'j': jours_placenta,
+                                   'texte': f'{sa_placenta} SA' + (f' + {jours_placenta} j' if jours_placenta else '')}
     trame = trame_normale.lire(cx)
     options_autopsie = trame_normale.constatations_autopsie(trame)
     selections_autopsie = set(aut.get('normal_items') or ())

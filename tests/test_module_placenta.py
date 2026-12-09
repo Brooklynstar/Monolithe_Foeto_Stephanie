@@ -73,13 +73,36 @@ class ModulePlacenta(unittest.TestCase):
                         self.assertEqual(page.locator('#macro_05').input_value(),'1.2')
                         self.assertEqual(page.locator('#terme_sa').input_value(),'19')
                         self.assertTrue(page.locator('#terme_sa').get_attribute('readonly') is not None)
-                        self.assertIn('22–42 SA',page.locator('#resultatsPercentilesPlacenta').inner_text())
+                        self.assertEqual(page.locator('#resultatsPercentilesPlacenta th').all_text_contents(),
+                                         ['Valeur', 'Référence', 'Z-score', 'Percentile'])
+                        self.assertIn('22–42 SA', page.locator('#percentileTranscrit').inner_text())
                         rendu=page.evaluate('SECTIONS.map(s=>[s.titre,s.champs.map(c=>[c.label,c.type,c.choix])])')
                         verifier_preservation_releve()
                         self.assertEqual(rendu, schema_placenta())
-                        self.assertEqual(page.locator('fieldset').count(), sum(len(champs) for _, champs in rendu))
-                        self.assertEqual(page.locator('label.chip input').count(),
+                        self.assertEqual(page.locator('#sections fieldset').count(), sum(len(champs) for _, champs in rendu))
+                        self.assertEqual(page.locator('#sections label.chip input').count(),
                                          sum(len(options) for _, champs in rendu for _, _, options in champs))
+                        self.assertEqual(page.locator('#sections .effacer').count(), 0)
+                        self.assertEqual(page.locator('#sections button[aria-label^="Effacer"]').count(), 0)
+                        self.assertTrue(page.locator('#clin_identite_nom_mere').is_disabled())
+                        self.assertEqual(page.locator('#clin_issue_terme_sa').input_value(), '19')
+                        self.assertEqual(page.locator('#clin_issue_terme_j').get_attribute('max'), '6')
+                        self.assertTrue(page.locator('#clin_issue_poids_naissance').is_enabled())
+                        self.assertEqual(page.locator('#clin_grossesse_facteurs input:checked').count(), 0)
+                        radio_toggle = page.evaluate("""() => {
+                            const label = document.querySelector('#g_releve_membranes_insertion label.chip');
+                            const radio = label.querySelector('input[type=radio]');
+                            radio.checked = false;
+                            label.dataset.radioChecked = 'false';
+                            label.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+                            label.click();
+                            const premier = radio.checked;
+                            label.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+                            label.click();
+                            return {premier, second:radio.checked,
+                                    valeur:collecter().sections.find(s=>s.id==='macroscopie').champs.releve_membranes_insertion};
+                        }""")
+                        self.assertEqual(radio_toggle, {'premier': True, 'second': False, 'valeur': ''})
                         self.assertEqual(page.locator('[required]').count(),0)
                         print('OK dossier exact, reprise des quatre mesures et terme administratif ; trame étendue ; limite 19 SA')
                         # Compare les styles réellement calculés et les quatre thèmes, pas une simple copie de CSS.
@@ -109,7 +132,7 @@ class ModulePlacenta(unittest.TestCase):
                         for theme in ('clair','sombre','w98','cli'):
                             for p in (page,macro):p.evaluate('(t)=>{document.body.className=t==="clair"?"":"theme-"+t;}',theme)
                             for a,b,props in comparaisons:self.assertEqual(styles(page,a,props),styles(macro,b,props),(theme,a,b))
-                        page.get_by_role('button',name='Effacer : Forme',exact=True).click();macro.locator('button.chip').first.click()
+                        page.locator('#g_macro_06 label.chip').first.click();macro.locator('button.chip').first.click()
                         for p in (page,macro):p.evaluate('document.body.className=""')
                         sortie=Path(os.environ.get('MONOLITHE_CAPTURE_DIR',tmp));sortie.mkdir(parents=True,exist_ok=True)
                         page.screenshot(path=str(sortie/'placenta-v110.png'))
@@ -124,7 +147,7 @@ class ModulePlacenta(unittest.TestCase):
                                     ".map(input => input.getBoundingClientRect().top))"
                                 )
                                 self.assertTrue(all(len(set(ligne)) == 1 for ligne in lignes), lignes)
-                        self.assertEqual(page.locator('.bloc-macro > h3').all_text_contents(), [
+                        self.assertEqual(page.locator('#sections .bloc-macro > h3').all_text_contents(), [
                             'Galette placentaire', 'Membranes', 'Cordon', 'Plaque choriale', 'Plaque basale', 'Tranches de section',
                         ])
                         titres = page.locator('.tranches-placenta h4, #l_releve_nidf')
@@ -187,6 +210,8 @@ class ModulePlacenta(unittest.TestCase):
                         self.assertTrue(page.locator('#macro_08_4').is_checked())
                         page.locator('#micro_01_5').check()
                         page.locator('#micro_02_1').check()
+                        page.locator('#clin_issue_poids_naissance').fill('3210')
+                        page.locator('#clin_grossesse_facteurs_diabete_gestationnel').check()
                         page.locator('#macro_15').fill('2,4')
                         page.locator('#macro_16').fill('0.6')
                         self.assertGreaterEqual(page.locator('#g_micro_02').bounding_box()['y']
@@ -208,7 +233,13 @@ class ModulePlacenta(unittest.TestCase):
                         browser.close();stop(proc);proc=start()
                         browser=pw.chromium.launch(**opts);context=browser.new_context();page=context.new_page();page.on('pageerror',lambda e:errors.append(str(e)))
                         ouvrir()
+                        def deselectionner_groupe(identifiant):
+                            page.locator('#g_' + identifiant + ' input:checked').evaluate_all(
+                                "inputs => inputs.forEach(input => {input.checked = false; input.dispatchEvent(new Event('change', {bubbles: true}));})"
+                            )
                         self.assertEqual(page.locator('#macro_08_autre').input_value(),'Essai autonome — fictif')
+                        self.assertEqual(page.locator('#clin_issue_poids_naissance').input_value(), '3210')
+                        self.assertTrue(page.locator('#clin_grossesse_facteurs_diabete_gestationnel').is_checked())
                         self.assertTrue(page.locator('#micro_01_0').is_checked());self.assertTrue(page.locator('#conclusion_01_1').is_checked())
                         for field in ('macro_08_2', 'macro_08_4', 'micro_01_5', 'micro_02_1'):
                             self.assertTrue(page.locator('#' + field).is_checked(), field)
@@ -223,6 +254,9 @@ class ModulePlacenta(unittest.TestCase):
                                             'de 2,4 cm de grand axe sur 0,6 cm d’épaisseur',
                                             'Le placenta est eutrophique.'):
                                 self.assertIn(mention, texte)
+                            if template == 'placenta':
+                                self.assertIn('poids de naissance : 3210 g', texte)
+                                self.assertIn('diabète gestationnel', texte)
                             self.assertRegex(texte, r'Les membranes[^\n<]* L’amnios est [^\n<]*exfolié\.')
                         self.assertEqual(get('/api/saisie/DEMO_SLO_001/placenta'),saved)
                         for module,doc in avant.items():self.assertEqual(get('/api/saisie/DEMO_SLO_001/'+module),doc,module)
@@ -237,17 +271,17 @@ class ModulePlacenta(unittest.TestCase):
                             'micro_03': [9, 11], 'micro_04': [2], 'micro_05': [1], 'micro_06': [1, 3],
                             'micro_07': [0], 'micro_09': [10], 'micro_10': [1, 4], 'conclusion_01': [26],
                         }.items():
-                            page.locator('#g_' + champ + ' .effacer').click()
+                            deselectionner_groupe(champ)
                             for index in elements:
                                 page.locator(f'#{champ}_{index}').check()
                         page.locator('#releve_cordon_longueur').fill('23.5')
-                        page.locator('#releve_cordon_spiralisation_1').check()
+                        page.locator('#releve_cordon_spiralisation_1').locator('..').click()
                         page.locator('#releve_cordon_particularites_0').check()
                         page.locator('#releve_cordon_particularites_2').check()
                         page.locator('#releve_completude_0').check()
-                        page.locator('#releve_membranes_insertion_2').check()
+                        page.locator('#releve_membranes_insertion_2').locator('..').click()
                         page.locator('#releve_membranes_marginee_pct').fill('30')
-                        page.locator('#releve_membranes_aspect_0').check()
+                        page.locator('#releve_membranes_aspect_0').locator('..').click()
                         page.locator('#releve_etat_basale_3').check()
                         page.locator('#releve_hematome_nombre').fill('2')
                         page.locator('#macro_17').fill('0.8')
@@ -257,18 +291,18 @@ class ModulePlacenta(unittest.TestCase):
                         page.locator('#macro_20').fill('0.8')
                         pct_nidf = page.locator('#releve_nidf_pct')
                         self.assertTrue(pct_nidf.is_disabled())
-                        page.locator('#releve_nidf_1').check()
+                        page.locator('#releve_nidf_1').locator('..').click()
                         pct_nidf.fill('101')
                         self.assertFalse(pct_nidf.evaluate('(e) => e.checkValidity()'))
                         pct_nidf.fill('12.5')
-                        page.locator('#releve_nidf_0').check()
+                        page.locator('#releve_nidf_0').locator('..').click()
                         self.assertTrue(pct_nidf.is_disabled())
                         sans_nidf = page.evaluate("collecter().sections.find(s => s.id === 'macroscopie').champs")
                         self.assertEqual(sans_nidf['releve_nidf'], 'Non')
                         self.assertIsNone(sans_nidf['releve_nidf_pct'])
-                        page.locator('#releve_nidf_1').check()
+                        page.locator('#releve_nidf_1').locator('..').click()
                         page.locator('#releve_commentaires_macro').fill('Commentaire macroscopique fictif.')
-                        page.locator('#g_micro_08 .effacer').click()
+                        deselectionner_groupe('micro_08')
                         pct_avasc = page.locator('#releve_villosites_avasculaires_pct')
                         self.assertTrue(pct_avasc.is_disabled())
                         for i in (1, 7, 29, 30, 31):
@@ -335,7 +369,7 @@ class ModulePlacenta(unittest.TestCase):
                         self.assertNotIn('FORMULAIRE STRUCTURÉ', affiche.upper())
                         self.assertNotRegex(affiche, r'[-−]16[,.]7')
                         for ligne in (
-                            'Placenta\nMacroscopie',
+                            'Placenta\nRenseignements cliniques',
                             'La galette placentaire, complète et de forme ronde, pèse 90 g, sans les membranes ni le cordon, et mesure 9 × 8 cm sur 1,2 cm d’épaisseur.',
                             'Le cordon, d’insertion paracentrale, mesure 23,5 cm, comporte trois vaisseaux. Il est hyperspiralé, comportant une palmure amniotique et un nœud vrai.',
                             'Les membranes sont d’aspect normal, d’insertion circumvallée sur 30 % de la circonférence.',
@@ -362,6 +396,7 @@ class ModulePlacenta(unittest.TestCase):
                             'À relire : la microscopie indique un grade 1 pour l’intervillite chronique, alors que la conclusion indique II.',
                         ):
                             self.assertIn(ligne, affiche)
+                        self.assertLess(affiche.index('Renseignements cliniques'), affiche.index('Macroscopie'))
                         macro = page.locator('#crPre section').filter(has=page.get_by_role('heading', name='Macroscopie', exact=True))
                         self.assertEqual(macro.locator('h3').evaluate("(e) => getComputedStyle(e).textDecorationLine"), 'underline')
                         style_macro = macro.evaluate("(e) => [getComputedStyle(e).fontFamily, getComputedStyle(e).textAlign]")
@@ -415,6 +450,38 @@ class ModulePlacenta(unittest.TestCase):
                         self.assertIn('une thrombose sous-choriale de 1 cm de grand axe sur 0,3 cm d’épaisseur.',
                                       page.locator('#crPre').inner_text())
                         print('OK rédaction affichée dans Chrome, épaisseur négative écartée et discordance de grade signalée')
+                        # Un dossier Administratif partiel laisse compléter le terme dans Placenta.
+                        numero = 'TEST-TERME-LOCAL'
+                        self.assertEqual(post({
+                            'module': 'administratif', 'schema_version': '0.3.0', 'module_version': '2.1.0',
+                            'dossier': numero, 'operateur': 'TEST', 'issue': {'terme_sa': None},
+                            'identite': {'nom_mere': ''}, 'atcd_mat': {'fdr': {'hta': False}},
+                        }).status, 200)
+                        ouvrir(numero)
+                        self.assertTrue(page.locator('#clin_identite_nom_mere').is_enabled())
+                        self.assertTrue(page.locator('#clin_atcd_mat_fdr_hta').is_disabled())
+                        self.assertTrue(page.locator('#clin_atcd_mat_fdr_tabac').is_enabled())
+                        page.locator('#clin_issue_terme_sa').fill('27')
+                        self.assertEqual(page.locator('#terme_sa').input_value(), '27')
+                        page.locator('#terme_sa').fill('28')
+                        self.assertEqual(page.locator('#clin_issue_terme_sa').input_value(), '28')
+                        page.locator('#clin_issue_terme_j').fill('3')
+                        page.locator('#macro_01').fill('180')
+                        page.locator('#conditions_masse').select_option('fraiche_paree')
+                        self.assertEqual(page.locator('#macro_02').input_value(), 'P31,6 estimé')
+                        save()
+                        local = get('/api/saisie/' + numero + '/placenta')
+                        self.assertEqual(local['terme_sa'], 28)
+                        self.assertEqual(local['resultats_placentaires']['terme_sa'], 28)
+                        self.assertEqual(local['renseignements_cliniques']['issue']['terme_sa'], '28')
+                        ouvrir(numero)
+                        self.assertEqual(page.locator('#clin_issue_terme_j').input_value(), '3')
+                        for gabarit in ('placenta', 'complet'):
+                            rapport = context.request.post(URL + '/api/dossiers/' + numero + '/cr',
+                                                           data={'gabarit': gabarit})
+                            self.assertTrue(rapport.ok, rapport.text())
+                            self.assertIn('28 SA', rapport.json()['texte'])
+                            self.assertIn('P31,6 estimé', rapport.json()['texte'])
                         # Nouveau cas positif ; ne jamais changer le terme du SLO.
                         admin={'module':'administratif','schema_version':'0.3.0','module_version':'2.1.0','dossier':'TEST-PCT-028','operateur':'TEST','issue':{'terme_sa':28}}
                         self.assertEqual(post(admin).status,200)
@@ -425,7 +492,7 @@ class ModulePlacenta(unittest.TestCase):
                         ouvrir('TEST-PCT-028');page.locator('#macro_01').fill('180');page.locator('#conditions_masse').select_option('fraiche_paree')
                         self.assertEqual(page.evaluate('calculer().position_percentile'),'P10–P50')
                         self.assertEqual(page.locator('#macro_02').input_value(), 'P31,6 estimé')
-                        self.assertEqual(page.locator('#ecartPoidsPlacenta').inner_text(), '−0,65')
+                        self.assertEqual(page.locator('#resultatsPercentilesPlacenta tbody td:nth-child(3)').inner_text(), '-0.65 DS')
                         self.assertIn('10.1017/9781316848616.039', page.locator('.reference-placenta').inner_text())
                         save();pos=get('/api/saisie/TEST-PCT-028/placenta')
                         self.assertEqual(pos['resultats_placentaires']['percentile_numerique'],31.6)

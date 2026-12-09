@@ -85,5 +85,50 @@ class LiaisonPlacenta(unittest.TestCase):
         self.assertIsNone(self.get('placenta')['resultats_placentaires']['position_percentile'])
         self.assertEqual(self.get('placenta')['sections'][0]['champs']['macro_01'],'non pesé')
 
+    def test_terme_clinique_sans_terme_administratif(self):
+        numero = 'TEST-PLACENTA-ISOLE'
+        administratif = dict(self.admin, dossier=numero, issue={'terme_sa': None, 'terme_j': ''})
+        doc = dict(self.doc, dossier=numero, terme_sa=25, renseignements_cliniques={
+            'issue': {'terme_sa': '28', 'terme_j': '3', 'poids_naissance': '900'},
+            'grossesse': {'facteurs': {'diabete_gestationnel': True}},
+        })
+        doc['sections'][0]['champs']['macro_01'] = 180
+        self.assertEqual(self.client.post('/api/saisie', json=administratif).status_code, 200)
+        self.assertEqual(self.client.post('/api/saisie', json=doc).status_code, 200)
+        saisie = self.client.get(f'/api/saisie/{numero}/placenta').json
+        self.assertEqual(saisie['resultats_placentaires']['terme_sa'], 28)
+        for gabarit in ('placenta', 'complet'):
+            with self.subTest(gabarit=gabarit):
+                rapport = self.client.post(f'/api/dossiers/{numero}/cr', json={'gabarit': gabarit})
+                self.assertEqual(rapport.status_code, 200)
+                texte = rapport.json['texte']
+                for valeur in ('28 SA + 3 j', 'P31,6 estimé', '900 g', 'diabète gestationnel'):
+                    self.assertIn(valeur, texte)
+                self.assertNotIn('25 SA', texte)
+
+    def test_cr_jumeaux_sans_constatations_implicites(self):
+        numero = 'TEST-CR-BCBA'
+        doc = {
+            'dossier': numero, 'module': 'placenta_gemellaire', 'module_version': '1.0.0', 'schema_version': '0.1.0',
+            'operateur': 'TEST', 'configuration': 'bcba_separes',
+            'renseignements_cliniques': {'jumeaux': [{'poids_naissance': 1200}, {'poids_naissance': 1500}]},
+            'configurations': {'bcba_separes': {
+                'placenta_1': {'percentile_automatique': True, 'macroscopie': {
+                    'macro_01': 150, 'macro_02': 'Calcul historique', 'releve_inclusion_blocs': 3}},
+                'placenta_2': {'percentile_automatique': False, 'macroscopie': {'macro_01': 220, 'macro_02': 'P15'}},
+            }},
+        }
+        self.assertEqual(self.client.post('/api/saisie', json=doc).status_code, 200)
+        for gabarit in ('placenta_gemellaire', 'complet'):
+            with self.subTest(gabarit=gabarit):
+                rapport = self.client.post(f'/api/dossiers/{numero}/cr', json={'gabarit': gabarit})
+                self.assertEqual(rapport.status_code, 200)
+                texte = rapport.json['texte']
+                for valeur in ('Jumeau 1 — poids de naissance : 1200 g.', 'Jumeau 2 — poids de naissance : 1500 g.',
+                               'Percentile placentaire renseigné : P15.', 'Inclusion partielle en 3 blocs.'):
+                    self.assertIn(valeur, texte)
+                for valeur in ('Calcul historique', 'Nombre total de blocs', 'technique HES', 'Microscopie'):
+                    self.assertNotIn(valeur, texte)
+
 
 if __name__=='__main__':unittest.main()

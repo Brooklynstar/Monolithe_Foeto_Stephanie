@@ -57,6 +57,7 @@ import biometrie
 import cr as compte_rendu
 import ingest
 import perinatal
+import placenta_immunohistochimie
 import placenta_liaison
 import trame_normale
 import percentiles_placenta
@@ -724,6 +725,10 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
     @app.get("/api/trame-placenta-gemellaire")
     def api_trame_placenta_gemellaire():
         return jsonify(placenta_liaison.DEFINITION)
+
+    @app.get("/placenta-immunohistochimie/<fichier>")
+    def ressources_immunohistochimie(fichier):
+        return send_from_directory(placenta_immunohistochimie.RESSOURCES, fichier)
 
     @app.get("/modules/<slug>")
     def page_module(slug):

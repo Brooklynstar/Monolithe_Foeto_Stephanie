@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: CC-BY-NC-SA-4.0
 """Compte rendu du module gémellaire, à partir de la configuration active."""
+import placenta_immunohistochimie
 import placenta_liaison
 import placenta_redaction as redaction
 
 CONFIGURATIONS = {
-    'bcba_separes': 'Placenta gémellaire bichorial biamniotique à placentas séparés.',
+    'bcba_separes': 'Grossesse gémellaire bichoriale biamniotique à placentas séparés.',
     'bcba_fusionnes': 'Placenta gémellaire bichorial biamniotique à placentas fusionnés.',
     'mcba': None,
     'mcma': None,
 }
-
 
 def bloc(doc, cle):
     valeur = doc.get(cle)
@@ -71,16 +71,59 @@ def phrases_conclusion(valeurs):
     return lignes
 
 
-def compte_rendu(doc):
+def fusion_clinique(doc, administratif):
+    clinique = placenta_liaison.clinique_placenta(doc, administratif)
+    local = bloc(doc, 'renseignements_cliniques')
+    maternel = bloc(clinique, 'atcd_mat')
+    risques = bloc(maternel, 'fdr')
+    risques.update({cle: valeur for cle, valeur in bloc(bloc(local, 'atcd_mat'), 'fdr').items()
+                    if isinstance(valeur, bool)})
+    if risques:
+        maternel['fdr'] = risques
+        clinique['atcd_mat'] = maternel
+    antecedents = bloc(clinique, 'atcd_obs')
+    fcs_local = bloc(local, 'atcd_obs').get('fcs')
+    if antecedents.get('fcs') == 'autre' and fcs_local is not None:
+        antecedents['fcs'] = fcs_local
+    return clinique
+
+
+def compte_rendu(doc, administratif=None):
     configuration = doc.get('configuration')
     if not isinstance(configuration, str) or configuration not in CONFIGURATIONS:
         return None
-    resultat = {'configuration': configuration, 'ensemble': [], 'placentas': [], 'conclusion': []}
+    separes = configuration == 'bcba_separes'
+    saisie = bloc(bloc(doc, 'configurations'), configuration)
+    clinique = fusion_clinique(doc, administratif)
+    if 'terme_sa' not in clinique['issue']:
+        termes = {placenta_liaison.nombre(bloc(saisie, f'placenta_{n}').get('terme_sa')) for n in (1, 2)}
+        termes.discard(None)
+        if len(termes) == 1:
+            clinique['issue']['terme_sa'] = termes.pop()
+    resultat = {'configuration': configuration, 'ensemble': [], 'placentas': [], 'conclusion': [],
+                'clinique': clinique, 'renseignements_cliniques':
+                    placenta_liaison.renseignements_cliniques(clinique, gemellaire=True, bcba_separes=separes)}
     if CONFIGURATIONS[configuration] is None:
         return resultat
 
-    saisie = bloc(bloc(doc, 'configurations'), configuration)
     fusionnes = configuration == 'bcba_fusionnes'
+    commune = bloc(saisie, 'macroscopie_commune')
+    total_documente = False
+    if separes:
+        if 'releve_inclusion_blocs' in commune:
+            nombre_blocs = placenta_liaison.nombre(commune['releve_inclusion_blocs'])
+        else:
+            anciens = [
+                placenta_liaison.nombre(
+                    bloc(bloc(saisie, f'placenta_{numero}'), 'macroscopie').get('releve_inclusion_blocs')
+                )
+                for numero in (1, 2)
+            ]
+            nombre_blocs = sum(anciens) if all(v is not None and v > 0 and v.is_integer() for v in anciens) else None
+        if nombre_blocs is not None and nombre_blocs > 0 and nombre_blocs.is_integer():
+            total_documente = True
+            unite = 'bloc' if nombre_blocs == 1 else 'blocs'
+            resultat['echantillonnage'] = f'Nombre total de blocs : {int(nombre_blocs)} {unite}.'
     if fusionnes:
         ensemble = bloc(saisie, 'ensemble')
         resultat['ensemble'] = mesures_ensemble(ensemble)
@@ -91,12 +134,30 @@ def compte_rendu(doc):
         placenta = bloc(saisie, cle)
         valeurs_macro = bloc(placenta, 'macroscopie')
         valeurs_micro = bloc(placenta, 'microscopie')
-        macro = redaction.macroscopie(valeurs_macro, '', placenta_liaison.nombre)
+        if total_documente and 'releve_inclusion_blocs' in valeurs_macro:
+            valeurs_macro = {k: v for k, v in valeurs_macro.items() if k != 'releve_inclusion_blocs'}
+        macro = redaction.macroscopie(valeurs_macro, '', placenta_liaison.nombre, bcba_separes=separes)
+        conditions = {'fraiche_paree': 'Pièce fraîche parée.', 'fixe': 'Pièce fixée.'}
+        if condition := conditions.get(placenta.get('conditions_masse')):
+            macro.append(f'Conditions de pesée : {condition}')
+        percentile = valeurs_macro.get('macro_02')
+        if placenta.get('percentile_automatique') is not True and isinstance(percentile, str) and percentile.strip():
+            macro.append(redaction.phrase('Percentile placentaire renseigné : ' + percentile.strip()))
+        if separes:
+            reperage = valeurs_macro.get('reperage_cordon')
+            if reperage in ('Repéré par un clamp', 'Repéré par deux clamps', 'Non repéré'):
+                macro.append('Cordon ombilical — ' + reperage.lower() + '.')
+            detail = placenta_liaison.texte_clinique(valeurs_macro.get('reperage_cordon_autre'))
+            if detail:
+                macro.append(redaction.phrase('Repérage du cordon : ' + detail))
         if fusionnes and (pourcentage := mesurer(valeurs_macro, 'pourcentage', maximum=100)):
             macro.append(f'Ce placenta représente {pourcentage} % de la galette placentaire.')
         micro = redaction.microscopie(valeurs_micro, placenta_liaison.OPTIONS, placenta_liaison.nombre)
-        if fusionnes and valeurs_micro.get('membrane_bichoriale', True) is True:
+        if fusionnes and valeurs_micro.get('membrane_bichoriale') is True:
             micro.insert(0, 'La membrane est de type bichorial.')
-        resultat['placentas'].append({'macroscopie': macro, 'microscopie': micro})
+        rapport = {'macroscopie': macro, 'microscopie': micro}
+        if separes:
+            rapport['immunohistochimie'] = placenta_immunohistochimie.compte_rendu(valeurs_micro.get('immunohistochimie'))
+        resultat['placentas'].append(rapport)
     resultat['conclusion'] = [CONFIGURATIONS[configuration], *phrases_conclusion(bloc(saisie, 'conclusion'))]
     return resultat

@@ -1,71 +1,48 @@
 @echo off
-rem SPDX-License-Identifier: CC-BY-NC-SA-4.0 | Hub Light
-rem Demarre le serveur local du hub et ouvre la page de gestion.
-rem Cherche le premier python trouve : un python portable pose a cote
-rem (python\python.exe ou WPy64-*\python-*\python.exe), sinon celui du PATH.
-setlocal
-cd /d "%~dp0"
+rem SPDX-License-Identifier: CC-BY-NC-SA-4.0
+setlocal EnableExtensions DisableDelayedExpansion
+set "APP=%~dp0"
+set "PY="
+rem Lancer uniquement un Python deja installe, y compris avec le Python install manager.
+set "PYTHON_MANAGER_AUTOMATIC_INSTALL=false"
+set "PYLAUNCHER_ALLOW_INSTALL="
 
-set PORT=5005
-if not "%~1"=="" set PORT=%~1
-
-set PY=
-if exist "%~dp0python\python.exe" set PY="%~dp0python\python.exe"
-if not defined PY for /d %%D in ("%~dp0WPy*") do (
-  for /d %%P in ("%%D\python-*") do if exist "%%P\python.exe" set PY="%%P\python.exe"
+call :essayer "%APP%.venv-windows\Scripts\python.exe"
+call :essayer "%APP%python\python.exe"
+for /d %%D in ("%APP%WPy*") do (
+  for /d %%P in ("%%~fD\python-*") do call :essayer "%%~fP\python.exe"
+)
+if not defined PY for /f "delims=" %%P in ('where.exe $PATH:py.exe 2^>nul') do call :essayer_py "%%P"
+if not defined PY for /f "delims=" %%P in ('where.exe $PATH:python.exe 2^>nul') do (
+  if /i not "%%P"=="%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe" call :essayer "%%P"
 )
 if not defined PY (
-  where py >nul 2>&1 && set PY=py -3
-)
-if not defined PY (
-  where python >nul 2>&1 && set PY=python
-)
-if not defined PY (
-  echo Aucun interpreteur Python trouve.
-  echo Poser un python portable dans "%~dp0python\" ou l'ajouter au PATH.
+  echo Aucun Python Windows 3.10 ou plus recent utilisable.
+  echo Installer un Python complet avec venv et pip, ou le faire fournir par la DSI.
   pause
   exit /b 2
 )
 
-%PY% -c "import sys; sys.exit(sys.version_info < (3,10))" 2>nul
-if errorlevel 1 (
-  echo Python 3.10 ou plus recent est necessaire.
-  pause
-  exit /b 2
-)
-%PY% -c "import flask, PIL" 2>nul
-if errorlevel 1 (
-  rem Reseau bloque par defaut : on installe d'abord depuis les roues ^(.whl^)
-  rem livrees dans python\wheels\, et on n'essaie le reseau qu'en dernier.
-  echo Flask ou Pillow est absent. Installation depuis python\wheels\ ^(sans reseau^)...
-  %PY% -m pip install --no-index --find-links "%~dp0python\wheels" -r "%~dp0requirements.txt"
-  if errorlevel 1 (
-    echo Pas de roues utilisables ici. Essai par le reseau...
-    %PY% -m pip install -r "%~dp0requirements.txt"
-    if errorlevel 1 (
-      echo.
-      echo Installation impossible ^(reseau bloque et pas de roues^).
-      echo Utiliser le dossier app\ complet, avec son python\ fourni.
-      echo Sans Flask, l'ingestion en ligne de commande marche toujours : ingest.bat
-      pause
-      exit /b 3
-    )
-  )
-)
-
-rem Choix facultatif de la base habituelle, sans recopier les dossiers.
-set "BASE=%~dp0.."
-if exist "%~dp0..\..\base_locale.txt" set /p BASE=<"%~dp0..\..\base_locale.txt"
-if exist "%~dp0..\..\base_locale.txt" if not exist "%BASE%\hub.sqlite" (
-  echo Base existante introuvable. Verifier base_locale.txt.
-  pause
-  exit /b 2
-)
-
-rem Ce dossier (app\) contient tout le code et, s'il est la, le python
-rem portable. Les donnees vivent un cran au-dessus, dans le dossier parent.
-%PY% "%~dp0serveur.py" --port %PORT% --base "%BASE%" --ouvrir-navigateur
-set "CODE_SORTIE=%ERRORLEVEL%"
-if not "%CODE_SORTIE%"=="0" echo Lancement interrompu. Voir les erreurs ci-dessus.
+%PY% -I -X utf8 -u "%APP%lancer_windows.py" %*
+set "CODE=%ERRORLEVEL%"
+if "%CODE%"=="0" exit /b 0
+if "%CODE%"=="130" exit /b 130
+echo Lancement interrompu. Voir le message ci-dessus.
 pause
-exit /b %CODE_SORTIE%
+exit /b %CODE%
+
+:essayer_py
+if defined PY exit /b 0
+rem Le gestionnaire peut ouvrir un installateur s'il est lance sans Python.
+"%~1" -0p 2>nul | findstr.exe /i /l "python.exe" >nul
+if errorlevel 1 exit /b 1
+call :essayer "%~1" -3
+exit /b %ERRORLEVEL%
+
+:essayer
+if defined PY exit /b 0
+if not exist "%~1" exit /b 1
+"%~1" %~2 -I -c "import sys, venv, ensurepip; sys.exit(sys.platform != 'win32' or sys.version_info < (3, 10))" >nul 2>&1
+if errorlevel 1 exit /b 1
+set PY="%~1" %~2
+exit /b 0

@@ -156,11 +156,6 @@
         display: inline-flex;
         vertical-align: middle;
       }
-      .ligne-nidf .effacer {
-        margin: 0 0 0 6px;
-        min-height: 0;
-        padding: 4px 6px;
-      }
       #g_releve_inclusion_blocs {
         flex: 0 1 14rem;
       }
@@ -171,12 +166,13 @@
       .bloc-macro + .bloc-macro {
         margin-top: 4px;
       }
-      #ecartPoidsPlacenta {
-        display: block;
-        padding: 9px 10px;
-        border: 1px solid var(--rule);
-        border-radius: 2px;
-        min-height: 42px;
+      .tableau-reference {
+        border-collapse: collapse;
+        font: 11pt Cambria, "Times New Roman", serif;
+      }
+      .tableau-reference th, .tableau-reference td {
+        border: 1px solid #999;
+        padding: 5px 7px;
       }
       .reference-placenta {
         overflow-wrap: anywhere;
@@ -449,6 +445,7 @@
       .sousTitre{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
   color:var(--ink-soft);border-bottom:1px solid var(--rule);padding-bottom:5px;margin:16px 0 9px}
 .sousTitre:first-child{margin-top:0}
+  input.date-clinique {font-family:var(--mono);font-size:12px;letter-spacing:0}
 /* Adaptation structurelle des fieldsets au composant .field existant. */
       fieldset.field {
         padding: 0;
@@ -509,9 +506,6 @@
       fieldset .chips {
         margin-top: 2px;
       }
-      .effacer {
-        margin-top: 5px;
-      }
       .calcul {
         flex-basis: 100%;
         border-top: 1px solid var(--rule);
@@ -550,6 +544,12 @@
           formulaire.
         </p>
       </header>
+      <nav aria-label="Sections du placenta">
+        <a class="btn" href="#identite">Renseignements cliniques</a
+        ><a class="btn" href="#macroscopie">Macroscopie</a
+        ><a class="btn" href="#microscopie">Microscopie</a
+        ><a class="btn" href="#conclusion">Conclusion</a>
+      </nav>
       <section id="identite">
         <h2><span class="n">01</span>Dossier</h2>
         <div class="row">
@@ -579,11 +579,7 @@
         </div>
         <p id="etat" class="hint" role="status" aria-live="polite"></p>
       </section>
-      <nav aria-label="Sections du placenta">
-        <a class="btn" href="#macroscopie">Macroscopie</a
-        ><a class="btn" href="#microscopie">Microscopie</a
-        ><a class="btn" href="#conclusion">Conclusion</a>
-      </nav>
+      <div id="renseignementsCliniques" inert></div>
       <div id="sections" inert></div>
       <p class="note">
         Champs facultatifs. Les graphies et les propositions incomplètes du
@@ -1297,6 +1293,227 @@ var VERSION = "1.7.1";
       var el = function (id) {
         return document.getElementById(id);
       };
+      var administratifClinique = null;
+      function renseigne(valeur) {
+        return valeur != null && (typeof valeur !== "string" || valeur.trim() !== "");
+      }
+      function actualiserTerme() {
+        var admin = administratifClinique?.issue?.terme_sa;
+        var local = documentLu.renseignements_cliniques?.issue?.terme_sa;
+        var valeur = renseigne(admin) ? admin : local;
+        el("terme_sa").value = valeur ?? "";
+        el("terme_sa").readOnly = renseigne(admin);
+        var clinique = el("clin_issue_terme_sa");
+        if (clinique) clinique.value = valeur ?? "";
+        el("termeOrigine").textContent = renseigne(admin)
+          ? "Terme du dossier administratif. À corriger dans Administratif si nécessaire."
+          : "Terme commun aux renseignements cliniques et au calcul.";
+        majCalcul();
+      }
+      function blocClinique(parent, titre, numero) {
+        var bloc = element("section");
+        var h2 = element("h2");
+        var n = element("span", numero);
+        n.className = "n";
+        h2.append(n, document.createTextNode(titre));
+        var row = element("div");
+        row.className = "row";
+        bloc.append(h2, row);
+        parent.append(bloc);
+        return row;
+      }
+      function champClinique(parent, id, label, value, type, editable, update, choices) {
+        var field = element("div");
+        field.className = "field" + (type === "textarea" ? " large" : "");
+        var etiquette = element("label", label);
+        etiquette.htmlFor = id;
+        var input;
+        if (type === "textarea") {
+          input = element("textarea");
+          input.rows = 2;
+        } else if (type === "select") {
+          input = element("select");
+          input.append(element("option", "—"));
+          input.firstChild.value = "";
+          (choices || []).forEach(function (option) {
+            var o = element("option", option[1]);
+            o.value = option[0];
+            input.append(o);
+          });
+        } else {
+          input = element("input");
+          input.type = type === "number" ? "number" : "text";
+          if (type === "date") input.placeholder = "AAAA · MM/AAAA · JJ/MM/AAAA";
+          if (type === "date") input.classList.add("date-clinique");
+          if (type === "number") input.step = "any";
+        }
+        input.id = id;
+        input.value = value == null ? "" : type === "date" ? dateClinique(value) : value;
+        if (!editable) input.disabled = true;
+        else input.addEventListener(type === "select" ? "change" : "input", function () { update(input.value); });
+        field.append(etiquette, input);
+        parent.append(field);
+        return input;
+      }
+      function dateClinique(value) {
+        if (value && typeof value === "object") {
+          if (value.jour != null) return String(value.jour).padStart(2, "0") + "/" + String(value.mois).padStart(2, "0") + "/" + value.annee;
+          if (value.mois != null) return String(value.mois).padStart(2, "0") + "/" + value.annee;
+          return value.annee == null ? "" : String(value.annee);
+        }
+        return value;
+      }
+      function casesCliniques(parent, id, label, options, valeurs, source = {}) {
+        var field = element("fieldset");
+        field.className = "field large";
+        field.id = id;
+        field.append(element("legend", label));
+        var chips = element("div");
+        chips.className = "chips";
+        options.forEach(function (option) {
+          var chip = element("label");
+          chip.className = "chip";
+          var input = element("input");
+          input.type = "checkbox";
+          input.id = id + "_" + option[0];
+          var admin = renseigne(source[option[0]]) ? source[option[0]] : null;
+          input.checked = (admin ?? valeurs[option[0]]) === true;
+          input.disabled = admin != null;
+          input.addEventListener("change", function () {
+            valeurs[option[0]] = input.checked;
+          });
+          chip.append(input, element("span", option[1]));
+          chips.append(chip);
+        });
+        field.append(chips);
+        parent.append(field);
+      }
+      function rendreRenseignementsCliniques() {
+        var root = el("renseignementsCliniques");
+        if (!root) return;
+        root.replaceChildren();
+        var local = documentLu.renseignements_cliniques || (documentLu.renseignements_cliniques = {});
+        function sectionLocal(cle) { return local[cle] || (local[cle] = {}); }
+        function champ(source, cible, cle, id, label, type, choices, editable) {
+          var valeurAdmin = renseigne(source?.[cle]) ? source[cle] : null;
+          var valeurLocale = cible[cle];
+          var valeur = valeurAdmin != null ? valeurAdmin : valeurLocale;
+          return champClinique(ligneClinique, id, label, valeur, type,
+            editable && valeurAdmin == null, function (v) { cible[cle] = v; }, choices);
+        }
+        var identite = administratifClinique && administratifClinique.identite || {};
+        var circuit = administratifClinique && administratifClinique.circuit || {};
+        var issue = administratifClinique && administratifClinique.issue || {};
+        var maternel = administratifClinique && administratifClinique.atcd_mat || {};
+        var obs = administratifClinique && administratifClinique.atcd_obs || {};
+        var grossesse = administratifClinique && administratifClinique.grossesse || {};
+        var identiteLocale = sectionLocal("identite");
+        var circuitLocale = sectionLocal("circuit");
+        var issueLocale = sectionLocal("issue");
+        var maternelLocal = sectionLocal("atcd_mat");
+        var obsLocal = sectionLocal("atcd_obs");
+        var grossesseLocale = sectionLocal("grossesse");
+        var ligneClinique, numeroClinique = 2;
+        function sectionClinique(titre) {
+          ligneClinique = blocClinique(root, titre, String(numeroClinique++).padStart(2, "0"));
+          return ligneClinique;
+        }
+        var ancien = ((documentLu.sections || []).find(function (s) { return s.id === "macroscopie"; }) || {}).champs || {};
+        if (issueLocale.terme_j == null && ancien.releve_terme_jours != null) issueLocale.terme_j = ancien.releve_terme_jours;
+        if (!Object.hasOwn(issueLocale, "terme_sa") && renseigne(documentLu.terme_sa))
+          issueLocale.terme_sa = documentLu.terme_sa;
+
+        sectionClinique("Identité");
+        [["nom_mere", "Nom utilisé — mère", "text"], ["nom_naiss", "Nom de naissance — mère", "text"],
+         ["prenom_mere", "Prénom de la mère", "text"], ["ddn_mere", "Naissance de la mère", "date"],
+         ["prenom_foetus", "Prénom du fœtus", "text"], ["ipp", "IPP mère", "text"],
+         ["ipp_fetus", "IPP fœtus", "text"], ["ins", "INS", "text"], ["id_ext", "Identifiant externe", "text"],
+         ["opposition", "Opposition au registre", "select", [["false", "Non"], ["true", "Oui"]]]]
+          .forEach(function (f) { champ(identite, identiteLocale, f[0], "clin_identite_" + f[0], f[1], f[2], f[3], true); });
+
+        sectionClinique("Circuit du prélèvement");
+        [["date_naissance", "Date de naissance", "date"], ["date_deces", "Date du décès", "date"],
+         ["date_reception", "Date de réception", "date"], ["date_examen", "Date de l’examen", "date"],
+         ["medecin", "Médecin demandeur"], ["medecin_rpps", "RPPS"], ["service", "Service"],
+         ["ville_maternite", "Ville de la maternité"]]
+          .forEach(function (f) { champ(circuit, circuitLocale, f[0], "clin_circuit_" + f[0], f[1], f[2] || "text", null, true); });
+
+        sectionClinique("Grossesse actuelle");
+        var termeClinique = champ(issue, issueLocale, "terme_sa", "clin_issue_terme_sa", "Terme (SA)", "number", null, true);
+        termeClinique.min = "4"; termeClinique.max = "45"; termeClinique.step = "1";
+        termeClinique.addEventListener("input", actualiserTerme);
+        actualiserTerme();
+        var joursClinique = champ(issue, issueLocale, "terme_j", "clin_issue_terme_j", "Jours supplémentaires", "number", null, true);
+        joursClinique.min = "0"; joursClinique.max = "6"; joursClinique.step = "1";
+        var poidsNaissance = champClinique(ligneClinique, "clin_issue_poids_naissance", "Poids de naissance (g)",
+          issueLocale.poids_naissance, "number", true, function (v) { issueLocale.poids_naissance = v; });
+        poidsNaissance.min = "0"; poidsNaissance.step = "1";
+        champ(issue, issueLocale, "sexe", "clin_issue_sexe", "Sexe", "select",
+          [["M", "Masculin"], ["F", "Féminin"], ["UNK", "Indéterminé"]], true);
+        champ(issue, issueLocale, "type_issue", "clin_issue_type_issue", "Type d’issue", "select",
+          [["IVG", "IVG"], ["FCS", "Avortement spontané"], ["FCT", "Fausse couche tardive"], ["IMG", "IMG"],
+           ["MFIU", "Mort fœtale"], ["GEU", "GEU"], ["ISG", "ISG — interruption sélective"], ["MPN", "Mort per-natale"],
+           ["MNN", "Mort néonatale"], ["NAISSANCE_VIVANTE", "Naissance vivante"], ["AUTRE", "Autre"]], true);
+        champ(issue, issueLocale, "voie", "clin_issue_voie", "Voie d’accouchement", "select",
+          [["VB", "Voie basse"], ["VB_INSTR", "Voie basse instrumentale"], ["CESARIENNE", "Césarienne"],
+           ["ASPIRATION", "Aspiration / curetage"], ["INCONNUE", "Inconnue"]], true);
+        champ(issue, issueLocale, "multiple", "clin_issue_multiple", "Grossesse multiple", "select",
+          [["false", "Non"], ["true", "Oui"]], true);
+        champ(issue, issueLocale, "indication", "clin_issue_indication", "Indication de l’examen", "textarea", null, true);
+
+        sectionClinique("Antécédents maternels");
+        champ(maternel, maternelLocal, "profession_mere", "clin_atcd_mat_profession_mere", "Profession", "text", null, true);
+        champ(maternel, maternelLocal, "groupe_sanguin", "clin_atcd_mat_groupe_sanguin", "Groupe sanguin", "select",
+          [["A", "A"], ["B", "B"], ["AB", "AB"], ["O", "O"]], true);
+        champ(maternel, maternelLocal, "groupe_sanguin_detail", "clin_atcd_mat_groupe_sanguin_detail", "Groupe sanguin — texte libre", "text", null, true);
+        champ(maternel, maternelLocal, "rhesus", "clin_atcd_mat_rhesus", "Rhésus", "select", [["POS", "Positif"], ["NEG", "Négatif"]], true);
+        champ(maternel, maternelLocal, "consanguinite", "clin_atcd_mat_consanguinite", "Consanguinité", "select",
+          [["true", "Oui"], ["false", "Non"], ["UNK", "Inconnu"]], true);
+        champ(maternel, maternelLocal, "consanguinite_detail", "clin_atcd_mat_consanguinite_detail", "Consanguinité — texte libre", "text", null, true);
+        [["fdr_commentaire", "Commentaire"], ["atcd_medicaux", "Antécédents médicaux"], ["traitements", "Traitements en cours"]]
+          .forEach(function (f) { champ(maternel, maternelLocal, f[0], "clin_atcd_mat_" + f[0], f[1], "text", null, true); });
+        casesCliniques(ligneClinique, "clin_atcd_mat_fdr", "Facteurs de risque maternels",
+          [["hta", "HTA"], ["diabete", "Diabète"], ["tabac", "Tabac"], ["alcool", "Alcool"]],
+          maternelLocal.fdr ??= {}, maternel.fdr ?? {});
+
+        sectionClinique("Grossesses précédentes");
+        champ(obs, obsLocal, "gestite", "clin_atcd_obs_gestite", "Gestité", "number", null, true);
+        champ(obs, obsLocal, "parite", "clin_atcd_obs_parite", "Parité", "number", null, true);
+        champ(obs, obsLocal, "fcs", "clin_atcd_obs_fcs", "Antécédents FCS", "select",
+          [["1", "1"], ["2", "2"], ["autre", "Autre"]], true);
+        champ(obs, obsLocal, "fcs_detail", "clin_atcd_obs_fcs_detail", "Antécédents FCS — texte libre", "textarea", null, true);
+        var liste = obs.grossesses?.length ? obs.grossesses : obsLocal.grossesses || [];
+        if (liste.length) {
+          liste.forEach(function (g, i) {
+            var carte = element("div");
+            carte.className = "gross";
+            carte.append(element("strong", "Grossesse " + (i + 1)));
+            var details = [g.date_debut && "Début : " + dateClinique(g.date_debut), g.date_fin && "Fin : " + dateClinique(g.date_fin),
+              g.amp && "AMP : " + g.amp, g.foetus && g.foetus.length && g.foetus.length + " fœtus"].filter(Boolean);
+            carte.append(element("p", details.join(" · ")));
+            ligneClinique.append(carte);
+          });
+        } else {
+          champClinique(ligneClinique, "clin_atcd_obs_resume", "Grossesses précédentes — résumé",
+            obsLocal.resume, "textarea", true, function (v) { obsLocal.resume = v; });
+        }
+
+        sectionClinique("Grossesse en cours");
+        [["mode_conception", "Mode de conception", "select", [["SPONTANEE", "Spontanée"], ["AMP", "AMP"]]],
+         ["amp_type", "Technique d’AMP", "select", [["FIV", "FIV"], ["ICSI", "FIV-ICSI"], ["IIU", "IIU"], ["DON_OVO", "Don d’ovocyte"], ["DON_SPERME", "Don de sperme"], ["STIM", "Stimulation simple"]]],
+         ["ddg", "Début de grossesse", "date"], ["lieu_suivi", "Lieu du suivi"], ["risque_t21", "Risque combiné T21"],
+         ["bhcg", "β-hCG (MoM)", "number"], ["pappa", "PAPP-A (MoM)", "number"],
+         ["lcc", "LCC au T1 (mm)", "number"], ["cn", "Clarté nucale (mm)", "number"],
+         ["histoire_clinique", "Histoire de la maladie", "textarea"], ["contexte_clinique", "Contexte clinique", "textarea"]]
+          .forEach(function (f) { champ(grossesse, grossesseLocale, f[0], "clin_grossesse_" + f[0], f[1],
+            f[2] || "text", f[3] || null, true); });
+        casesCliniques(ligneClinique, "clin_grossesse_facteurs", "Facteurs de la grossesse en cours",
+          [["hta", "HTA"], ["diabete_gestationnel", "Diabète gestationnel"],
+           ["diabete_insulinodependant", "Diabète insulinodépendant"], ["tabac", "Tabac"], ["alcool", "Alcool"]],
+          grossesseLocale.facteurs ??= {}, grossesse.facteurs ?? {});
+        champClinique(ligneClinique, "clin_grossesse_autre", "Autre",
+          grossesseLocale.autre, "textarea", true, function (v) { grossesseLocale.autre = v; });
+      }
       el("ver").textContent = "v" + VERSION;
       function element(tag, texte) {
         var e = document.createElement(tag);
@@ -1326,18 +1543,13 @@ var VERSION = "1.7.1";
           row.append(bloc);
           return contenu;
         }
-        var galette = rubrique("Galette placentaire", ["macro_01", "macro_02", "macro_06", "releve_completude"]);
-        var ecart = element("div");
-        ecart.className = "field";
-        ecart.innerHTML = '<label for="ecartPoidsPlacenta">Écart à la moyenne selon Redline (DS)</label>' +
-          '<output id="ecartPoidsPlacenta" for="macro_01 terme_sa conditions_masse">—</output>';
-        galette.insertBefore(ecart, el("g_macro_06"));
+        var galette = rubrique("Galette placentaire", ["macro_01", "macro_02"]);
+        galette.append(calcul);
         var dimensions = element("div");
         dimensions.className = "dimensions-placenta ligne-macro";
-        galette.insertBefore(dimensions, el("g_macro_06"));
+        galette.append(dimensions);
         placerChamps(dimensions, {macro_03: "Longueur (cm)", macro_04: "Largeur (cm)", macro_05: "Épaisseur (cm)"});
-        galette.append(calcul, ...["releve_indication", "releve_indication_detail", "releve_terme_jours",
-          "releve_terme_source", "releve_masse_foetale", "releve_sexe"].map(id => el("g_" + id)));
+        galette.append(el("g_macro_06"), el("g_releve_completude"));
 
         rubrique("Membranes", ["releve_membranes_insertion", "releve_membranes_marginee_pct",
           "releve_membranes_aspect", "releve_remarques_membranes"]);
@@ -1369,6 +1581,9 @@ var VERSION = "1.7.1";
         tranches.append(el("g_macro_21"));
         tranches.append(nidf, el("g_releve_remarques_tranches"));
         row.append(el("g_releve_commentaires_macro"), el("g_releve_inclusion_blocs"));
+        ["releve_indication", "releve_indication_detail", "releve_terme_jours", "releve_terme_source",
+          "releve_masse_foetale", "releve_sexe"]
+          .forEach(function (id) { el("g_" + id).hidden = true; });
       }
       function choixMicro(id, index) {
         return el(id + "_" + index).parentElement;
@@ -1487,21 +1702,6 @@ var VERSION = "1.7.1";
                 majAutre(c);
               });
             }
-            var clear = element("button", c.id === "releve_nidf" ? "Effacer" : "Effacer la réponse");
-            clear.type = "button";
-            clear.className = "mini effacer";
-            clear.setAttribute("aria-label", "Effacer : " + c.label);
-            clear.onclick = function () {
-              choices.querySelectorAll("input").forEach(function (r) {
-                r.checked = false;
-              });
-              majChoix();
-              if (c.autre) {
-                el(c.id + "_autre").value = "";
-                majAutre(c);
-              }
-            };
-            f.appendChild(clear);
           }
           row.appendChild(f);
         });
@@ -1510,12 +1710,7 @@ var VERSION = "1.7.1";
           var calcul = element("div");
           calcul.className = "calcul";
           calcul.innerHTML =
-            '<div class="sousTitre">Percentiles du poids placentaire</div><div class="row"><div class="field"><label for="terme_sa">Terme en SA</label><input type="number" id="terme_sa" step="1" min="0"><div class="hint" id="termeOrigine"></div></div><div class="field"><label for="conditions_masse">Conditions de pesée</label><select id="conditions_masse"><option value="non_documentees">Non précisées / pièce non parée</option><option value="fraiche_paree">Pièce fraîche parée (cordon et membranes retirés)</option><option value="fixe">Pièce fixée</option></select></div></div><div id="resultatsPercentilesPlacenta" aria-live="polite"></div><p class="hint" id="percentileTranscrit"></p><button type="button" class="mini" id="reprendreCalcul">Utiliser le calcul dans le champ Percentile placenta</button><p class="hint">Redline : percentile estimé par interpolation entre les seuils P10, P50 et P90. En dehors de ces seuils, seule la borne est indiquée. Comparaison réservée au poids frais paré.</p><p class="note" id="liaisonMesures">Les mesures numériques communes (poids, longueur, largeur, épaisseur) sont enregistrées dans les deux modules. Les autres constatations restent propres à chaque module.</p><div id="divergencesMesures" role="status"></div>';
-          calcul.querySelector(".sousTitre").textContent = "Poids placentaire selon Redline";
-          var reference = element("p");
-          reference.id = "referencePoidsPlacenta";
-          reference.className = "note reference-placenta";
-          calcul.append(reference);
+            '<div class="row"><div class="field"><label for="terme_sa">Terme en SA</label><input type="number" id="terme_sa" step="1" min="4" max="45"><div class="hint" id="termeOrigine"></div></div><div class="field"><label for="conditions_masse">Conditions de pesée</label><select id="conditions_masse"><option value="non_documentees">Non précisées / pièce non parée</option><option value="fraiche_paree">Pièce fraîche parée (cordon et membranes retirés)</option><option value="fixe">Pièce fixée</option></select></div></div><div id="resultatsPercentilesPlacenta" aria-live="polite"></div><p class="hint" id="percentileTranscrit"></p><button type="button" class="mini" id="reprendreCalcul">Utiliser le calcul dans le champ Percentile placenta</button><p class="hint">Redline : percentile estimé par interpolation entre les seuils P10, P50 et P90. En dehors de ces seuils, seule la borne est indiquée. Comparaison réservée au poids frais paré.</p><p class="note reference-placenta" id="referencePoidsPlacenta"></p><div id="divergencesMesures" role="status"></div>';
           mettreEnPageMacroscopie(row, calcul);
         }
         if (s.id === "microscopie") mettreEnPageMicroscopie();
@@ -1530,6 +1725,33 @@ var VERSION = "1.7.1";
         el("releve_nidf_pct").disabled = !el("releve_nidf_1").checked;
       }
       el("sections").addEventListener("change",majChoix);
+      el("sections").addEventListener("pointerdown", function (e) {
+        var etiquette = e.target.closest("label.chip");
+        var radio = etiquette && etiquette.querySelector('input[type="radio"]');
+        if (radio) etiquette.dataset.radioChecked = String(radio.checked);
+      });
+      el("sections").addEventListener("keydown", function (e) {
+        var etiquette = e.target.closest("label.chip");
+        var radio = etiquette && etiquette.querySelector('input[type="radio"]');
+        if (!radio || (e.key !== " " && e.key !== "Enter")) return;
+        if (!radio.checked && e.key === " ") return;
+        e.preventDefault();
+        radio.checked = !radio.checked;
+        radio.dispatchEvent(new Event("change", {bubbles:true}));
+      });
+      el("sections").addEventListener("click", function (e) {
+        var etiquette = e.target.closest("label.chip");
+        var radio = etiquette && etiquette.querySelector('input[type="radio"]');
+        if (!radio || etiquette.dataset.radioChecked !== "true") return;
+        e.preventDefault();
+        etiquette.dataset.radioChecked = "false";
+        function deselectionner() {
+          radio.checked = false;
+          radio.dispatchEvent(new Event("change", {bubbles:true}));
+        }
+        if (e.target === radio) queueMicrotask(deselectionner);
+        else deselectionner();
+      });
       function majAutre(c) {
         var autre = el("g_" + c.id).querySelector('input[value="Autre + texte libre"]');
         el(c.id + "_autre").parentElement.hidden = !autre.checked;
@@ -1617,9 +1839,17 @@ var VERSION = "1.7.1";
       async function relire(o) {
         if (o.module !== MODULE || o.dossier !== el("dossier").value.trim())
           throw new Error("Saisie d'un autre module ou dossier");
+        administratifClinique = await lireAdministratif(o.dossier);
         appliquer(o);
         await chargerLiaison();
+        rendreRenseignementsCliniques();
         if (!el("operateur").value) el("operateur").value = o.operateur || "";
+      }
+      async function lireAdministratif(numero) {
+        var r = await fetch("/api/saisie/" + encodeURIComponent(numero) + "/administratif");
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error("Lecture des renseignements administratifs impossible (HTTP " + r.status + ")");
+        return r.json();
       }
       function collecter() {
         if (charge) throw new Error("Lecture du dossier en cours");
@@ -1632,6 +1862,12 @@ var VERSION = "1.7.1";
         o.dossier = numeroCharge;
         o.operateur = el("operateur").value.trim();
         o.exported_at = new Date().toISOString();
+        var invalide = el("renseignementsCliniques").querySelector("input:invalid") ||
+          (!el("terme_sa").validity.valid && el("terme_sa"));
+        if (invalide) {
+          invalide.reportValidity();
+          throw new Error("Vérifier les renseignements cliniques.");
+        }
         o.terme_sa = nombre(el("terme_sa").value);
         o.conditions_masse = el("conditions_masse").value;
         o.percentile_automatique = percentileAuto;
@@ -1709,21 +1945,32 @@ var VERSION = "1.7.1";
           el("conditions_masse").value,
         );
       }
+      function tableauPercentiles(r, percentile) {
+        var table = element("table");
+        table.className = "tableau-reference";
+        var titres = table.createTHead().insertRow();
+        ["Valeur", "Référence", "Z-score", "Percentile"].forEach(titre => {
+          titres.append(element("th", titre));
+        });
+        var valeurs = table.createTBody().insertRow();
+        [
+          r.masse_g == null ? null : r.masse_g + " g",
+          r.reference,
+          r.z_brut == null ? null : (r.z_brut >= 0 ? "+" : "") + r.z_brut.toFixed(2) + " DS",
+          percentile,
+        ].forEach(valeur => { valeurs.insertCell().textContent = valeur ?? "—"; });
+        return table;
+      }
       function majCalcul() {
         var r = calculer();
         var percentile = PlacentaPercentiles.libellePercentile(r);
-        el("ecartPoidsPlacenta").value = r.z_brut == null ? "—" :
-          (r.z_brut >= 0 ? "+" : "") + r.z_brut.toFixed(2).replace("-", "−").replace(".", ",");
-        el("resultatsPercentilesPlacenta").innerHTML =
-          PlacentaPercentiles.html(r);
+        el("resultatsPercentilesPlacenta").replaceChildren(tableauPercentiles(r, percentile));
         if (percentileAuto) el("macro_02").value = percentile || "";
         el("percentileTranscrit").textContent =
           !percentileAuto && el("macro_02").value
-            ? "Transcription conservée : « " +
-              el("macro_02").value +
-              " ». Résultat de référence : " +
-              (percentile || r.motif)
-            : "Le résultat renseigne le champ Percentile placenta tant qu’il n’est pas modifié manuellement.";
+            ? "Transcription conservée : « " + el("macro_02").value +
+              " ». Résultat de référence : " + (percentile || r.motif || "—")
+            : r.motif || "Le résultat renseigne le champ Percentile placenta tant qu’il n’est pas modifié manuellement.";
       }
       el("reprendreCalcul").onclick = function () {
         percentileAuto = true;
@@ -1745,14 +1992,10 @@ var VERSION = "1.7.1";
           if (!el(id).value && liaison.valeurs[id] != null)
             el(id).value = String(liaison.valeurs[id]);
         });
-        var sa =
-          liaison.terme_sa != null ? liaison.terme_sa : documentLu.terme_sa;
-        el("terme_sa").value = sa == null ? "" : sa;
-        el("terme_sa").readOnly = liaison.terme_sa != null;
-        el("termeOrigine").textContent =
-          liaison.terme_sa != null
-            ? "Terme du dossier administratif. À corriger dans Administratif si nécessaire."
-            : "Terme non renseigné dans le dossier.";
+        var clinique = documentLu.renseignements_cliniques ??= {};
+        var issue = clinique.issue ??= {};
+        if (!Object.hasOwn(issue, "terme_sa") && renseigne(documentLu.terme_sa)) issue.terme_sa = documentLu.terme_sa;
+        actualiserTerme();
         el("conditions_masse").value =
           documentLu.conditions_masse ||
           liaison.conditions_masse ||
@@ -1791,11 +2034,13 @@ var VERSION = "1.7.1";
           l.prepend(c);
           div.appendChild(l);
         }
-        el("liaisonMesures").textContent = Object.keys(liaison.valeurs).length
-          ? "Mesures existantes de Macro placenta reprises dans les champs vides. À l’enregistrement, les quatre mesures numériques communes sont mises à jour dans les deux modules ; les versions précédentes restent dans l’historique."
-          : "Les quatre mesures numériques communes (poids, longueur, largeur, épaisseur) sont enregistrées dans les deux modules lorsqu’un Macro placenta existe. Les autres constatations sont conservées.";
         majCalcul();
       }
+      el("terme_sa").addEventListener("input", function () {
+        var clinique = documentLu.renseignements_cliniques ??= {};
+        (clinique.issue ??= {}).terme_sa = el("terme_sa").value;
+        actualiserTerme();
+      });
       el("sections").addEventListener("input", function (e) {
         if (e.target.id === "macro_02") percentileAuto = false;
         majCalcul();
@@ -1803,6 +2048,7 @@ var VERSION = "1.7.1";
       el("sections").addEventListener("change", majCalcul);
       window.addEventListener("hub:enregistre", async function (e) {
         documentLu = JSON.parse(JSON.stringify(e.detail));
+        rendreRenseignementsCliniques();
         try {
           await chargerLiaison();
         } catch (err) {
@@ -1820,6 +2066,7 @@ var VERSION = "1.7.1";
         var ticket = ++requete;
         charge = true;
         el("sections").inert = true;
+        el("renseignementsCliniques").inert = true;
         el("etat").textContent = "Lecture de " + n + "…";
         try {
           var r = await fetch(
@@ -1827,8 +2074,10 @@ var VERSION = "1.7.1";
           );
           if (ticket !== requete) return;
           if (r.status === 404) {
+            administratifClinique = await lireAdministratif(n);
             vider();
             await chargerLiaison();
+            rendreRenseignementsCliniques();
           } else {
             if (!r.ok) throw new Error("HTTP " + r.status);
             var o = await r.json();
@@ -1855,6 +2104,7 @@ var VERSION = "1.7.1";
           if (ticket === requete) {
             charge = false;
             el("sections").inert = false;
+            el("renseignementsCliniques").inert = false;
           }
         }
       }

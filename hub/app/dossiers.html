@@ -991,11 +991,11 @@ function ouvrir(numero, garderOnglet){
              esc(sl) + "?dossier=" + encodeURIComponent(numero) + operateurUrl() +
              '">Le saisir maintenant</a>' : "") + "</p>";
     if (SERVI && sl && s)
-      h += '<p class="note noprint"><a class="btn ghost mini" target="_blank" rel="noopener" ' +
+      h = '<p class="note noprint"><a class="btn ghost mini" target="_blank" rel="noopener" ' +
            'href="/modules/' + esc(sl) + "?dossier=" + encodeURIComponent(numero) +
            operateurUrl() + '">Rouvrir ce module</a>' +
            (operateurUrl() ? "" : " — renseigner vos initiales plus haut : les modules " +
-            "n'acceptent pas une saisie sans opérateur.") + "</p>";
+            "n'acceptent pas une saisie sans opérateur.") + "</p>" + h;
   }
   $("panneau").innerHTML = h;
 }
