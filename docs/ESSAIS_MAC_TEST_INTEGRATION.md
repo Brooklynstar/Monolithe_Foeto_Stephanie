@@ -48,7 +48,7 @@ le dossier SLO reste à son terme d'origine.
    l'emplacement précédemment indiqué :
 
    ```text
-   /Users/stephaniedelaunay/Applications_locales/Monolithe_Foeto_Stephanie-test-integration/hub
+   /chemin/absolu/vers/votre/installation/hub
    ```
 
    Pour essayer sans toucher aux données habituelles, on peut indiquer à la
@@ -219,7 +219,7 @@ Ne pas effacer `hub.sqlite`, `archive`, `photos`, `arrivee`, `rejets` ou `biblio
    celui qui contient votre `hub.sqlite`. Exemple fictif à remplacer :
 
    ```text
-   /Users/stephanie/Documents/Monolithe_Stephanie/hub
+   /chemin/absolu/vers/votre/installation/hub
    ```
 
    Pour obtenir le chemin exact dans le Finder, sélectionner votre ancien
