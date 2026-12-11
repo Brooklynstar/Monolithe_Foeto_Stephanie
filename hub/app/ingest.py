@@ -518,8 +518,15 @@ def adapt_microscopie(cx, sid, dossier, d):
             valeur_bool=1 if v is True else None)
 
 
+TYPE_FOETOPATHOLOGIQUE = 'foetopathologique'
+TYPE_PLACENTA_ISOLE = 'placenta_isole'
+TYPES_EXAMEN = (TYPE_FOETOPATHOLOGIQUE, TYPE_PLACENTA_ISOLE)
+FORMULAIRES_PLACENTAIRES = ('placenta', 'placenta_gemellaire')
+MODULES_PLACENTA_ISOLE = ('administratif', 'macro_placenta', *FORMULAIRES_PLACENTAIRES)
+
+
 ENVELOPPE = {"schema_version", "module", "module_version", "dossier", "operateur",
-             "exported_at", "photos", "_avertissement_nom"}
+             "exported_at", "photos", "type_examen", "_avertissement_nom"}
 
 
 def adapt_plat(cx, sid, dossier, d):
@@ -860,9 +867,24 @@ def ingerer(cx, racine: Path, brut: bytes, nom: str, provenance="telephone", dry
     adaptateurs — pour qu'une saisie tapée sur le poste et une saisie recopiée
     du téléphone soient rangées de la même façon.
     """
-    empreinte = sha256(brut)
     d = lire_enveloppe(brut, nom)
     dossier, module = d["dossier"], d["module"]
+    precedent = cx.execute("SELECT type_examen FROM dossiers WHERE numero=?", (dossier,)).fetchone()
+    type_annonce = d.get('type_examen')
+    if 'type_examen' in d and type_annonce not in TYPES_EXAMEN:
+        raise Refus('Type d’examen inconnu.')
+    type_examen = precedent[0] if precedent else (type_annonce or TYPE_FOETOPATHOLOGIQUE)
+    if type_annonce and type_annonce != type_examen:
+        raise Refus('Le type d’examen de la saisie diffère de celui du dossier existant.')
+    if type_examen == TYPE_PLACENTA_ISOLE:
+        if module not in MODULES_PLACENTA_ISOLE:
+            raise Refus('Ce module est réservé au parcours fœtopathologique.')
+        if not type_annonce and provenance == 'poste' and archive_rel is None:
+            # La nouvelle saisie reste identifiable si elle est reprise depuis son JSON seul.
+            donnees = json.loads(brut.decode('utf-8-sig'))
+            donnees['type_examen'] = d['type_examen'] = type_examen
+            brut = json.dumps(donnees, ensure_ascii=False).encode()
+    empreinte = sha256(brut)
 
     deja = cx.execute("SELECT id, archive FROM saisies WHERE sha256=?", (empreinte,)).fetchone()
     if deja:
@@ -879,7 +901,9 @@ def ingerer(cx, racine: Path, brut: bytes, nom: str, provenance="telephone", dry
         f"archive/{dossier}/{provenance}/{horodatage()}_{dossier}_{module}_{empreinte[:8]}.json"
     # L'empreinte dans le nom : deux versions reprises dans la même seconde
     # (enregistrer deux fois de suite depuis un module) ne s'écrasent pas.
-    cx.execute("INSERT OR IGNORE INTO dossiers (numero) VALUES (?)", (dossier,))
+    cx.execute("INSERT OR IGNORE INTO dossiers (numero, type_examen) VALUES (?, ?)", (dossier, type_examen))
+    if cx.execute("SELECT type_examen FROM dossiers WHERE numero=?", (dossier,)).fetchone()[0] != type_examen:
+        raise Refus('Le dossier a été créé entre-temps dans un autre parcours.')
     # Le téléphone exporte parfois deux fois (« x.json », « x (1).json »), et les
     # fichiers n'arrivent pas dans l'ordre : c'est la date d'export qui décide. Le
     # poste, lui, enregistre en direct — une horloge en retard ne doit pas l'écarter.
@@ -892,6 +916,8 @@ def ingerer(cx, racine: Path, brut: bytes, nom: str, provenance="telephone", dry
               and instant < instant_courant)
     if not retard:
         cx.execute("UPDATE saisies SET courant=0 WHERE dossier=? AND module=?", (dossier, module))
+        if type_examen == TYPE_PLACENTA_ISOLE and module in FORMULAIRES_PLACENTAIRES:
+            cx.execute("UPDATE dossiers SET placenta_actif=? WHERE numero=?", (module, dossier))
     sid = ins(cx, "saisies",
               dossier=dossier, module=module,
               schema_version=d["schema_version"], module_version=d["module_version"],
@@ -964,8 +990,18 @@ def majuscule_statut(cx, dossier):
     """
     recus = {slot(r["module"]) for r in cx.execute(
         "SELECT module FROM saisies WHERE dossier=? AND courant=1", (dossier,))}
-    attendus = [m for m in ORDRE_MODULES if m not in MODULES_FACULTATIFS]
-    complet = all(m in recus for m in attendus)
+    type_examen, placenta_actif = cx.execute(
+        'SELECT type_examen, placenta_actif FROM dossiers WHERE numero=?', (dossier,)).fetchone()
+    if type_examen == TYPE_PLACENTA_ISOLE:
+        complet = placenta_actif in recus
+        if complet and placenta_actif == 'placenta_gemellaire':
+            courant = cx.execute(
+                'SELECT donnees_json FROM saisies WHERE dossier=? AND module=? AND courant=1',
+                (dossier, placenta_actif)).fetchone()
+            complet = json.loads(courant[0]).get('configuration') in ('bcba_separes', 'bcba_fusionnes', 'mcba', 'mcma')
+    else:
+        attendus = [m for m in ORDRE_MODULES if m not in MODULES_FACULTATIFS]
+        complet = all(m in recus for m in attendus)
     cx.execute("UPDATE dossiers SET statut=? WHERE numero=? AND statut <> 'clos'",
                ("complet" if complet else "en_cours", dossier))
 

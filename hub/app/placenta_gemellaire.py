@@ -3,12 +3,13 @@
 import placenta_immunohistochimie
 import placenta_liaison
 import placenta_redaction as redaction
+from ingest import TYPE_PLACENTA_ISOLE
 
 CONFIGURATIONS = {
     'bcba_separes': 'Grossesse gémellaire bichoriale biamniotique à placentas séparés.',
     'bcba_fusionnes': 'Placenta gémellaire bichorial biamniotique à placentas fusionnés.',
-    'mcba': None,
-    'mcma': None,
+    'mcba': 'Grossesse gémellaire monochoriale biamniotique.',
+    'mcma': 'Grossesse gémellaire monochoriale monoamniotique.',
 }
 
 def bloc(doc, cle):
@@ -37,50 +38,9 @@ def mesures_ensemble(ensemble):
     return [redaction.phrase('L’ensemble placentaire ' + redaction.liste(elements))] if elements else []
 
 
-def phrases_conclusion(valeurs):
-    choix = redaction.choix_bruts(valeurs.get('conclusion_01'))
-    options = placenta_liaison.OPTIONS['conclusion_01']
-    # Rattacher les précisions au diagnostic correspondant s’il a été coché.
-    groupes = {
-        4: (5, 6, 7),
-        8: (9, 10),
-        12: (13, 14),
-        20: (21, 22, 23, 24),
-    }
-    resultats = {}
-    for parent, indices in groupes.items():
-        details = [options[i] for i in indices if options[i] in choix]
-        libelle = options[parent]
-        if libelle in choix and details:
-            phrase = redaction.conclusion({'conclusion_01': libelle})[0].rstrip('.')
-            resultats[libelle] = redaction.phrase(phrase + ' (' + redaction.liste(details) + ')')
-            choix = [v for v in choix if v not in details]
-    lignes = []
-    for v in choix:
-        if v in resultats:
-            lignes.append(resultats[v])
-        elif v == options[16]:
-            lignes.append('Il n’est pas observé de réponse inflammatoire fœtale.')
-        elif v in options[17:20]:
-            observation = redaction.libelle(v).removeprefix('avec ')
-            lignes.append(redaction.phrase('On observe une ' + observation))
-        elif any(v == options[i] for indices in groupes.values() for i in indices):
-            lignes.append(redaction.phrase('La qualification retenue est « ' + redaction.libelle(v) + ' »'))
-        else:
-            lignes.extend(redaction.conclusion({'conclusion_01': v}))
-    return lignes
-
-
 def fusion_clinique(doc, administratif):
-    clinique = placenta_liaison.clinique_placenta(doc, administratif)
+    clinique = placenta_liaison.clinique_placenta(doc, administratif, edition_locale=True)
     local = bloc(doc, 'renseignements_cliniques')
-    maternel = bloc(clinique, 'atcd_mat')
-    risques = bloc(maternel, 'fdr')
-    risques.update({cle: valeur for cle, valeur in bloc(bloc(local, 'atcd_mat'), 'fdr').items()
-                    if isinstance(valeur, bool)})
-    if risques:
-        maternel['fdr'] = risques
-        clinique['atcd_mat'] = maternel
     antecedents = bloc(clinique, 'atcd_obs')
     fcs_local = bloc(local, 'atcd_obs').get('fcs')
     if antecedents.get('fcs') == 'autre' and fcs_local is not None:
@@ -102,14 +62,14 @@ def compte_rendu(doc, administratif=None):
             clinique['issue']['terme_sa'] = termes.pop()
     resultat = {'configuration': configuration, 'ensemble': [], 'placentas': [], 'conclusion': [],
                 'clinique': clinique, 'renseignements_cliniques':
-                    placenta_liaison.renseignements_cliniques(clinique, gemellaire=True, bcba_separes=separes)}
-    if CONFIGURATIONS[configuration] is None:
-        return resultat
-
+                    placenta_liaison.renseignements_cliniques(
+                        clinique, gemellaire=True, bcba_separes=True,
+                        placenta_isole=doc.get('type_examen') == TYPE_PLACENTA_ISOLE)}
+    monochorial = configuration in ('mcba', 'mcma')
     fusionnes = configuration == 'bcba_fusionnes'
     commune = bloc(saisie, 'macroscopie_commune')
     total_documente = False
-    if separes:
+    if separes or fusionnes:
         if 'releve_inclusion_blocs' in commune:
             nombre_blocs = placenta_liaison.nombre(commune['releve_inclusion_blocs'])
         else:
@@ -130,34 +90,42 @@ def compte_rendu(doc, administratif=None):
         distance = mesurer(ensemble, 'distance')
         if distance:
             resultat['distance'] = f'Les deux insertions des cordons sont distantes de {distance} cm.'
-    for cle in ('placenta_1', 'placenta_2'):
-        placenta = bloc(saisie, cle)
+    rapport_entites = []
+    if monochorial:
+        masse = bloc(saisie, 'masse_commune')
+        rapport_entites.append(('Masse placentaire commune', masse))
+        for numero in (1, 2):
+            cordon = bloc(saisie, f'placenta_{numero}')
+            # Les données historiques restent en archive. Seuls les champs de
+            # cordon sont attribuables à ces deux entités dans le modèle commun.
+            macro_cordon = {k: v for k, v in bloc(cordon, 'macroscopie').items()
+                            if k in ('macro_07', 'macro_08') or k.startswith(('releve_cordon_', 'reperage_cordon'))
+                            or k == 'releve_remarques_cordon'}
+            micro_cordon = {k: v for k, v in bloc(cordon, 'microscopie').items() if k == 'micro_03'}
+            rapport_entites.append((f'Cordon du jumeau {numero}', {'macroscopie': macro_cordon,
+                                                                  'microscopie': micro_cordon}))
+    else:
+        rapport_entites = [('', bloc(saisie, cle)) for cle in ('placenta_1', 'placenta_2')]
+
+    for titre, placenta in rapport_entites:
         valeurs_macro = bloc(placenta, 'macroscopie')
         valeurs_micro = bloc(placenta, 'microscopie')
         if total_documente and 'releve_inclusion_blocs' in valeurs_macro:
             valeurs_macro = {k: v for k, v in valeurs_macro.items() if k != 'releve_inclusion_blocs'}
-        macro = redaction.macroscopie(valeurs_macro, '', placenta_liaison.nombre, bcba_separes=separes)
-        conditions = {'fraiche_paree': 'Pièce fraîche parée.', 'fixe': 'Pièce fixée.'}
-        if condition := conditions.get(placenta.get('conditions_masse')):
-            macro.append(f'Conditions de pesée : {condition}')
-        percentile = valeurs_macro.get('macro_02')
-        if placenta.get('percentile_automatique') is not True and isinstance(percentile, str) and percentile.strip():
-            macro.append(redaction.phrase('Percentile placentaire renseigné : ' + percentile.strip()))
-        if separes:
-            reperage = valeurs_macro.get('reperage_cordon')
-            if reperage in ('Repéré par un clamp', 'Repéré par deux clamps', 'Non repéré'):
-                macro.append('Cordon ombilical — ' + reperage.lower() + '.')
-            detail = placenta_liaison.texte_clinique(valeurs_macro.get('reperage_cordon_autre'))
-            if detail:
-                macro.append(redaction.phrase('Repérage du cordon : ' + detail))
+        conditions = placenta.get('conditions_masse')
+        macro = redaction.macroscopie(valeurs_macro, '', placenta_liaison.nombre, bcba_separes=True)
+        macro.extend(redaction.conditions_et_percentile(
+            conditions, valeurs_macro.get('macro_02'), placenta.get('percentile_automatique')))
         if fusionnes and (pourcentage := mesurer(valeurs_macro, 'pourcentage', maximum=100)):
             macro.append(f'Ce placenta représente {pourcentage} % de la galette placentaire.')
         micro = redaction.microscopie(valeurs_micro, placenta_liaison.OPTIONS, placenta_liaison.nombre)
         if fusionnes and valeurs_micro.get('membrane_bichoriale') is True:
             micro.insert(0, 'La membrane est de type bichorial.')
-        rapport = {'macroscopie': macro, 'microscopie': micro}
-        if separes:
-            rapport['immunohistochimie'] = placenta_immunohistochimie.compte_rendu(valeurs_micro.get('immunohistochimie'))
+        rapport = {'titre': titre, 'macroscopie': macro, 'microscopie': micro,
+                   'immunohistochimie': placenta_immunohistochimie.compte_rendu(valeurs_micro.get('immunohistochimie'))}
         resultat['placentas'].append(rapport)
-    resultat['conclusion'] = [CONFIGURATIONS[configuration], *phrases_conclusion(bloc(saisie, 'conclusion'))]
+    resultat['conclusion'] = [CONFIGURATIONS[configuration]]
+    if not monochorial:
+        resultat['conclusion'].extend(redaction.conclusion_structuree(
+            bloc(saisie, 'conclusion'), placenta_liaison.OPTIONS['conclusion_01']))
     return resultat

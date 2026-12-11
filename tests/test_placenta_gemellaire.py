@@ -104,11 +104,10 @@ class PlacentaGemellaire(unittest.TestCase):
             self.assertTrue(widget.evaluate('(e) => e === e.parentElement.lastElementChild'))
             self.assertTrue(widget.locator('.ihc-resultats').is_hidden())
         self.assertEqual(j1.locator('fieldset .chip span').all_text_contents(), [
-            'Villite', 'Intervillite', 'Cordon', 'Déciduite basale', 'Chorioangiome', 'Choriocarcinome', 'Autre',
+            'Villite', 'Intervillite', 'Cordon', 'Déciduite basale', 'Chorioangiome', 'Choriocarcinome',
         ])
         j1.get_by_label('Villite', exact=True).check()
-        j1.get_by_label('Autre', exact=True).check()
-        j1.get_by_label('Précision du contexte').fill('Contexte <fictif> jumeau 1')
+        j1.get_by_label('Autre').fill('Contexte <fictif> jumeau 1')
         j2.get_by_label('Intervillite', exact=True).check()
 
         def ajouter(widget, recherche, nom):
@@ -166,10 +165,12 @@ class PlacentaGemellaire(unittest.TestCase):
             erreurs = []
             page.on('pageerror', lambda e: erreurs.append(str(e)))
             page.goto(url + '/?dossier=DEMO_SLO_001')
-            onglet = page.locator('[data-o=m_placenta] + [data-o=m_placenta_gemellaire]')
-            self.assertEqual(onglet.inner_text(), 'Placenta gémellaire')
-            onglet.click()
-            self.assertIn('/modules/placenta_gemellaire', page.get_by_role('link', name='Le saisir maintenant').get_attribute('href'))
+            page.locator('[data-o=m_placenta]').click()
+            choix = page.locator('#panneau .choix-parcours button')
+            self.assertEqual(choix.all_text_contents(), ['Grossesse singleton', 'Grossesse gémellaire'])
+            choix.last.click()
+            page.get_by_role('button', name='BCBA à placentas séparés').click()
+            self.assertIn('/modules/placenta_gemellaire', page.get_by_title('Examen placentaire').get_attribute('src'))
             page.goto(f'{url}/modules/placenta_gemellaire?dossier=DEMO_SLO_001')
             page.locator('#clin_identite_nom_mere').wait_for()
             self.assertTrue(page.locator('#clin_identite_nom_mere').is_disabled())
@@ -186,14 +187,14 @@ class PlacentaGemellaire(unittest.TestCase):
                                      ['BCBA / PP séparés', 'BCBA / PP fusionnés', 'MCBA', 'MCMA'])
                     for future in ('mcba', 'mcma'):
                         selecteur.select_option(future)
-                        self.assertEqual(page.locator('#sections section h2').all_text_contents(),
-                                         ['Macroscopie', 'Microscopie', 'Conclusion'])
-                        self.assertEqual(page.locator('#p1_macro_01').count(), 0)
+                        self.assertEqual(page.locator('#p1_macro_01').count(), 1)
+                        self.assertEqual(page.locator('#p2_macro_01').count(), 0)
+                        self.assertIn('doivent être validées', page.locator('#conclusion').inner_text())
                     selecteur.select_option(configuration)
                     separes = configuration == 'bcba_separes'
                     self.assertEqual(page.locator('nav[aria-label="Sections du placenta"] a').all_text_contents(),
                                      ['Renseignements cliniques', 'Macroscopie', 'Microscopie', 'Conclusion'])
-                    self.assertEqual(page.locator('.ihc-placenta').count(), 2 if separes else 0)
+                    self.assertEqual(page.locator('.ihc-placenta').count(), 2)
                     self.assertTrue(page.locator('#clin_identite_nom_mere').is_enabled())
                     self.assertEqual(page.locator('#clin_grossesse_facteurs input:checked').count(), 0)
                     self.assertEqual(page.locator('.effacer').count(), 0)
@@ -247,35 +248,26 @@ class PlacentaGemellaire(unittest.TestCase):
                     page.locator('#clin_grossesse_facteurs_diabete_gestationnel').check()
                     for i in (1, 2):
                         page.locator(f'#p{i}_macro_01').fill(str(i * 100))
-                    page.locator('#clin_issue_terme_sa').fill('27')
-                    if separes:
-                        self.assertEqual(page.locator('#p1_terme_sa').inner_text(), '27 SA')
-                        self.assertEqual(page.locator('input.terme-placenta').count(), 0)
-                        page.locator('#clin_issue_terme_sa').fill('28')
-                    else:
-                        self.assertEqual(page.locator('#p1_terme_sa').input_value(), '27')
-                        page.locator('#p2_terme_sa').fill('28')
-                        self.assertEqual(page.locator('#p1_terme_sa').input_value(), '28')
-                    self.assertEqual(page.locator('#clin_issue_terme_sa').input_value(), '28')
+                    page.locator('#clin_issue_terme_sa').fill('28')
+                    self.assertEqual(page.locator('input.terme-placenta').count(), 0)
                     page.locator('#clin_issue_terme_j').fill('3')
                     if separes:
                         self.assertEqual(page.locator('output.terme-placenta').all_text_contents(),
                                          ['28 SA + 3 j', '28 SA + 3 j'])
                         self.assertEqual(page.locator('main h2 .n').all_text_contents(),
-                                         [f'{n:02d}' for n in range(1, 10)])
+                                         [f'{n:02d}' for n in range(1, 11)])
                         self.assertEqual(page.locator('.jumeau-clinique legend').all_text_contents(),
                                          ['Jumeau 1', 'Jumeau 2'])
-                        self.assertEqual(page.get_by_role('heading', name='Grossesses précédentes').count(), 0)
+                        self.assertEqual(page.get_by_role('heading', name='Grossesses précédentes').count(), 1)
                         for identifiant, valeur in {'gestite': '5', 'parite': '2', 'fcs': '3',
                                                      'ivg': '0', 'autre': 'Antécédent fictif'}.items():
                             page.locator('#clin_atcd_obs_' + identifiant).fill(valeur)
-                        for facteur in ('hta', 'diabete', 'tabac', 'alcool', 'autre'):
+                        for facteur in ('hta', 'diabete', 'tabac', 'alcool'):
                             case = page.locator('#clin_atcd_mat_fdr_' + facteur)
                             case.locator('..').click()
                             self.assertTrue(case.is_checked())
                             case.locator('..').click()
                             self.assertFalse(case.is_checked())
-                        page.locator('#clin_atcd_mat_fdr_autre').check()
                         page.locator('#clin_circuit_date_naissance').fill('12/2025')
                         self.assertTrue(page.get_by_label('ATCD FCS', exact=True).is_visible())
                         self.assertTrue(page.get_by_label('ATCD IVG', exact=True).is_visible())
@@ -284,9 +276,7 @@ class PlacentaGemellaire(unittest.TestCase):
                             self.assertEqual(page.locator('#clin_' + champ).count(), 0)
                         detail_risque = page.locator('#clin_atcd_mat_fdr_autre_detail')
                         detail_risque.fill('Facteur fictif documenté')
-                        page.locator('#clin_atcd_mat_fdr_autre').uncheck()
-                        self.assertTrue(detail_risque.is_hidden())
-                        page.locator('#clin_atcd_mat_fdr_autre').check()
+                        self.assertTrue(detail_risque.is_visible())
                         self.assertEqual(detail_risque.input_value(), 'Facteur fictif documenté')
                         examen = page.locator('#clin_circuit_date_examen')
                         examen.fill('03/2026')
@@ -302,10 +292,6 @@ class PlacentaGemellaire(unittest.TestCase):
                         self.assertTrue(page.locator('#clin_circuit_date_naissance_calendrier').is_visible())
                         naissance.press('Escape')
                         self.assertEqual(naissance.input_value(), '12/2025')
-                    else:
-                        for champ in ('issue_multiple', 'issue_indication', 'grossesse_risque_t21', 'grossesse_bhcg',
-                                      'grossesse_pappa', 'grossesse_lcc', 'grossesse_cn', 'grossesse_histoire_clinique'):
-                            self.assertTrue(page.locator('#clin_' + champ).is_visible())
                     for i in (1, 2):
                         page.locator(f'#p{i}_conditions_masse').select_option('fraiche_paree')
                     self.assertEqual(page.locator('.reference-placenta').count(), 2)
@@ -322,8 +308,8 @@ class PlacentaGemellaire(unittest.TestCase):
                     page.locator('#p1_micro_01_2').check()
                     page.locator('#p2_micro_01_5').check()
                     if fusionnes:
-                        self.assertEqual(page.locator('#macroscopie .bloc > h3').all_text_contents(),
-                                         ['Ensemble placentaire', 'Placenta 1', 'Placenta 2'])
+                        self.assertEqual(page.locator('#macroscopie > .row > .bloc-macro > h3').all_text_contents(),
+                                         ['Ensemble placentaire', 'Placenta jumeau 1', 'Placenta jumeau 2'])
                         for identifiant, v in {'ensemble_poids': '355', 'ensemble_longueur': '26',
                                               'ensemble_largeur': '19', 'ensemble_epaisseur': '2.6',
                                               'ensemble_distance': '8.5', 'p1_pourcentage': '40',
@@ -495,7 +481,7 @@ class PlacentaGemellaire(unittest.TestCase):
                         j1 = page.locator('#p1_immunohistochimie')
                         j2 = page.locator('#p2_immunohistochimie')
                         self.assertTrue(j1.get_by_label('Villite', exact=True).is_checked())
-                        self.assertEqual(j1.get_by_label('Précision du contexte').input_value(), 'Contexte <fictif> jumeau 1')
+                        self.assertEqual(j1.get_by_label('Autre').input_value(), 'Contexte <fictif> jumeau 1')
                         self.assertTrue(j1.get_by_label('CD3 positif', exact=True).is_checked())
                         self.assertFalse(j1.get_by_label('CD20 positif', exact=True).is_checked())
                         self.assertFalse(j1.get_by_label('CD20 négatif', exact=True).is_checked())
@@ -507,7 +493,6 @@ class PlacentaGemellaire(unittest.TestCase):
                         self.assertEqual(page.locator('#clin_circuit_date_examen').input_value(), '03/03/2026')
                         self.assertEqual(page.locator('#clin_circuit_date_naissance').input_value(), '12/2025')
                         self.assertEqual(page.locator('#clin_atcd_obs_autre').input_value(), 'Antécédent fictif')
-                        self.assertTrue(page.locator('#clin_atcd_mat_fdr_autre').is_checked())
                         self.assertEqual(page.locator('#clin_atcd_mat_fdr_autre_detail').input_value(),
                                          'Facteur fictif documenté')
                         self.assertEqual(page.locator('#p1_macro_08_autre').input_value(), 'Vaisseaux fictifs 1')
@@ -522,8 +507,9 @@ class PlacentaGemellaire(unittest.TestCase):
                     self.assertTrue(page.locator('#clin_grossesse_facteurs_diabete_gestationnel').is_checked())
 
                     page.goto(f'{url}/?dossier={numero}')
-                    page.locator('[data-o=m_placenta_gemellaire]').click()
-                    self.assertIn('Rouvrir ce module', page.locator('#panneau > :first-child').inner_text())
+                    page.locator('[data-o=m_placenta]').click()
+                    self.assertEqual(page.get_by_role('button', name='Grossesse gémellaire').get_attribute('aria-current'),
+                                     'true')
                     page.locator('[data-o=cr]').click()
                     page.locator('#crGabarit option[value=placenta_gemellaire]').wait_for(state='attached')
                     page.locator('#crGabarit').select_option('placenta_gemellaire')
@@ -638,7 +624,7 @@ class PlacentaGemellaire(unittest.TestCase):
                         placentas = gemellaire['configurations'][configuration]
                         ihc1 = placentas['placenta_1']['microscopie']['immunohistochimie']
                         ihc2 = placentas['placenta_2']['microscopie']['immunohistochimie']
-                        self.assertEqual(ihc1['contextes'], ['villite', 'autre'])
+                        self.assertEqual(ihc1['contextes'], ['villite'])
                         self.assertEqual(ihc1['anticorps'], [
                             {'id': 'cd3', 'nom': 'CD3', 'resultat': 'positif', 'precisions': 'Marquage focal jumeau 1'},
                             {'id': 'cd20', 'nom': 'CD20', 'precisions': 'Distribution focale sans qualification'},

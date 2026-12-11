@@ -87,6 +87,10 @@
   document.body.appendChild(bar);
   el("hubMod").textContent = (window.MODULE || "?");
 
+  if (params.get("cadre_dossier") === "1" && window.parent !== window) {
+    el("hubRetour").hidden = true;
+  }
+
   function dire(t, chaud) {
     var m = el("hubMsg");
     m.textContent = t;

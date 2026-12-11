@@ -125,8 +125,8 @@ def texte_clinique(ctx):
     fdr = atcd.get('fdr') or {}
     risques = [label for cle, label in (('hta', 'HTA'), ('diabete', 'Diabète'), ('tabac', 'Tabac'), ('alcool', 'Alcool'))
                if str(fdr.get(cle)).lower() in ('true', '1', 'oui')]
-    if gemellaire and fdr.get('autre') is True:
-        autre = placenta_liaison.autre_risque_maternel(atcd, bcba_separes)
+    if atcd.get('fdr_autre_detail') or (gemellaire and fdr.get('autre') is True):
+        autre = placenta_liaison.autre_risque_maternel(atcd)
         risques.append(autre[:1].upper() + autre[1:])
     autres_antecedents = []
     libelle_fcs = 'ATCD FCS' if bcba_separes else 'Antécédents FCS'
@@ -433,15 +433,18 @@ def placenta_bloc(ctx):
             ])
         else:
             placentas = [
-                bloc(f'Placenta {i}', sous=[
+                bloc(plac.get('titre') or f'Placenta {i}', sous=[
                     bloc('Macroscopie', plac['macroscopie']),
-                    bloc('Microscopie', plac['microscopie']),
+                    bloc('Microscopie', plac['microscopie'], sous=[
+                        bloc('Étude immunohistochimique', plac.get('immunohistochimie', [])),
+                    ]),
                 ])
                 for i, plac in enumerate(gemellaire['placentas'], 1)
             ]
             section = bloc('Placenta', sous=[
                 bloc('Ensemble placentaire', [*gemellaire['ensemble'], gemellaire.get('distance')]),
-                *placentas, bloc('Conclusion placentaire', gemellaire['conclusion']),
+                *placentas, bloc('', [gemellaire.get('echantillonnage')]),
+                bloc('Conclusion placentaire', gemellaire['conclusion']),
             ])
         if section:
             section['titre_placenta_word'] = True
@@ -452,11 +455,12 @@ def placenta_bloc(ctx):
     section = bloc('Placenta', sous=[
         macro if macro.get('paragraphes') else None,
         micro if micro.get('paragraphes') else None,
+        sections.get('Étude immunohistochimique'),
         bloc('Conclusion placentaire', [
             l for l in sections.get('Conclusion', {}).get('lignes', []) if not l.startswith('À relire :')
         ]),
     ])
-    if section and (macro.get('paragraphes') or micro.get('paragraphes')):
+    if section and (macro.get('paragraphes') or micro.get('paragraphes') or sections.get('Étude immunohistochimique')):
         section['titre_placenta_word'] = True
     return section
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import ingest
 import percentiles_placenta as pp
+import placenta_immunohistochimie
 import placenta_redaction
 
 PARTAGES = {'macro_01': ('paree', 'masse'), 'macro_03': ('galette', 'grand_axe'),
@@ -41,28 +42,49 @@ def renseigne(valeur):
     return valeur is not None
 
 
-def fusion_clinique(administratif, local):
-    """Les champs administratifs renseignés font foi, y compris les réponses négatives."""
-    fusion = dict(local) if isinstance(local, dict) else {}
-    if isinstance(administratif, dict):
-        for cle, valeur in administratif.items():
+def fusion_clinique(prioritaire, secondaire, *, conserver_vides=False):
+    fusion = dict(secondaire) if isinstance(secondaire, dict) else {}
+    if isinstance(prioritaire, dict):
+        for cle, valeur in prioritaire.items():
             if isinstance(valeur, dict):
-                fusion[cle] = fusion_clinique(valeur, fusion.get(cle))
-            elif renseigne(valeur):
+                fusion[cle] = fusion_clinique(valeur, fusion.get(cle), conserver_vides=conserver_vides)
+            elif conserver_vides or renseigne(valeur):
                 fusion[cle] = valeur
     return fusion
 
 
-def clinique_placenta(doc, administratif):
+def clinique_placenta(doc, administratif, *, edition_locale=False):
     local = doc.get('renseignements_cliniques')
     local = dict(local) if isinstance(local, dict) else {}
+    isole = doc.get('type_examen') == ingest.TYPE_PLACENTA_ISOLE
     issue = fusion_clinique({}, local.get('issue'))
-    if 'terme_sa' not in issue and renseigne(doc.get('terme_sa')):
+    issue_admin = (administratif or {}).get('issue') or {}
+    if 'terme_sa' not in issue and (not isole or not renseigne(issue_admin.get('terme_sa'))) and renseigne(doc.get('terme_sa')):
         issue['terme_sa'] = doc['terme_sa']
-    if 'terme_j' not in issue and renseigne(champs(doc).get('releve_terme_jours')):
+    if 'terme_j' not in issue and (not isole or not renseigne(issue_admin.get('terme_j'))) and renseigne(champs(doc).get('releve_terme_jours')):
         issue['terme_j'] = champs(doc)['releve_terme_jours']
     local['issue'] = issue
-    return fusion_clinique(administratif, local)
+    if isole:
+        # L'ancien administratif fournit les valeurs encore absentes du formulaire placentaire.
+        return fusion_clinique(local, administratif, conserver_vides=True)
+    clinique = fusion_clinique(administratif, local)
+    if edition_locale or doc.get('trame_placenta_commune') is True:
+        maternel = local.get('atcd_mat') or {}
+        antecedents = local.get('atcd_obs') or {}
+        grossesse = local.get('grossesse') or {}
+        for section, cle, valeurs in (
+            ('atcd_mat', 'fdr', maternel.get('fdr')),
+            ('atcd_obs', 'facteurs_precedents', antecedents.get('facteurs_precedents')),
+            ('grossesse', 'facteurs', grossesse.get('facteurs')),
+        ):
+            if not isinstance(valeurs, dict):
+                continue
+            saisies = {k: v for k, v in valeurs.items() if isinstance(v, bool)}
+            if saisies:
+                clinique.setdefault(section, {}).setdefault(cle, {}).update(saisies)
+        if isinstance(maternel.get('fdr_autre_detail'), str):
+            clinique.setdefault('atcd_mat', {})['fdr_autre_detail'] = maternel['fdr_autre_detail']
+    return clinique
 
 
 def terme_clinique(clinique):
@@ -196,12 +218,27 @@ def texte_clinique(valeur):
     return str(valeur).strip()
 
 
-def autre_risque_maternel(maternel, bcba_separes):
-    detail = texte_clinique(maternel.get('fdr_autre_detail')) if bcba_separes else ''
+def autre_risque_maternel(maternel):
+    detail = texte_clinique(maternel.get('fdr_autre_detail'))
     return f'autre ({detail})' if detail else 'autre'
 
 
-def renseignements_cliniques(clinique, *, gemellaire=False, complement=False, bcba_separes=False):
+FACTEURS_GROSSESSE = {
+    'hta': 'HTA', 'diabete_gestationnel': 'diabète gestationnel',
+    'diabete_equilibre_regime': 'diabète gestationnel équilibré sous régime',
+    'diabete_non_equilibre_regime': 'diabète gestationnel non équilibré sous régime',
+    'diabete_insulinodependant': 'diabète gestationnel insulino-dépendant',
+    'tabac': 'tabac', 'alcool': 'alcool',
+}
+
+
+def facteurs_grossesse(facteurs):
+    if not isinstance(facteurs, dict):
+        return ''
+    return ', '.join(label for cle, label in FACTEURS_GROSSESSE.items() if facteurs.get(cle) is True)
+
+
+def renseignements_cliniques(clinique, *, gemellaire=False, complement=False, bcba_separes=False, placenta_isole=False):
     """Le complément du CR complet reprend les champs absents de sa présentation habituelle."""
     resultats = []
     oui_non = {'true': 'oui', 'false': 'non', 'UNK': 'inconnue'}
@@ -260,7 +297,13 @@ def renseignements_cliniques(clinique, *, gemellaire=False, complement=False, bc
         details.extend((('poids de naissance', f'{poids} g' if poids else ''),
                         ('sexe', option(issue.get('sexe'), sexes))))
     antecedents = groupe('atcd_obs')
-    if gemellaire and not complement:
+    if placenta_isole:
+        details.extend(donnees(antecedents, (
+            ('gestite', 'Gestité'), ('parite', 'Parité'), ('fcf', 'Antécédents FCF'),
+            ('fcs', 'Antécédents FCS'), ('ivg', 'Antécédents IVG'), ('autre', 'Autre'),
+            ('fcs_detail', 'Précision FCS'),
+        )))
+    elif (gemellaire or bcba_separes) and not complement:
         details.extend(donnees(antecedents, (
             ('gestite', 'Gestité'), ('parite', 'Parité'),
             ('fcs', 'ATCD FCS' if bcba_separes else 'Antécédents de fausse couche'),
@@ -283,8 +326,8 @@ def renseignements_cliniques(clinique, *, gemellaire=False, complement=False, bc
         risques = [libelle for cle, libelle in (('hta', 'HTA'), ('diabete', 'diabète'),
                                                ('tabac', 'tabac'), ('alcool', 'alcool'))
                    if fdr.get(cle) is True]
-        if gemellaire and fdr.get('autre') is True:
-            risques.append(autre_risque_maternel(maternel, bcba_separes))
+        if maternel.get('fdr_autre_detail') or (gemellaire and fdr.get('autre') is True):
+            risques.append(autre_risque_maternel(maternel))
         details.extend([('Facteurs de risque', ', '.join(risques)),
                         ('Consanguinité', option(maternel.get('consanguinite'), oui_non)),
                         *donnees(maternel, (
@@ -295,37 +338,39 @@ def renseignements_cliniques(clinique, *, gemellaire=False, complement=False, bc
                         ))])
     ajouter('Antécédents maternels', details)
 
-    if not gemellaire and not complement:
-        ajouter('Grossesses précédentes', donnees(antecedents, (
-            ('gestite', 'Gestité'), ('parite', 'Parité'), ('fcs', 'Antécédents FCS'), ('fcs_detail', 'Précision FCS'),
-        )))
-    grossesses = antecedents.get('grossesses')
-    if isinstance(grossesses, list) and grossesses:
-        for numero, precedente in enumerate(grossesses, 1):
-            if not isinstance(precedente, dict):
-                continue
-            details = [*donnees(precedente, (('date_debut', 'Début'), ('date_fin', 'Fin'))),
-                       ('AMP', option(precedente.get('amp'), oui_non)),
-                       ('Voie', option(precedente.get('voie'), voies))]
-            for rang, foetus in enumerate(precedente.get('foetus') or [], 1):
-                if not isinstance(foetus, dict):
+    if not placenta_isole:
+        if not gemellaire and not bcba_separes and not complement:
+            ajouter('Grossesses précédentes', donnees(antecedents, (
+                ('gestite', 'Gestité'), ('parite', 'Parité'), ('fcs', 'Antécédents FCS'), ('fcs_detail', 'Précision FCS'),
+            )))
+        grossesses = antecedents.get('grossesses')
+        if isinstance(grossesses, list) and grossesses:
+            for numero, precedente in enumerate(grossesses, 1):
+                if not isinstance(precedente, dict):
                     continue
-                faits = [texte_clinique(foetus.get('prenom')), option(foetus.get('sexe'), sexes),
-                         option(foetus.get('issue'), issues), texte_clinique(foetus.get('terme')),
-                         texte_clinique(foetus.get('date_deces')), texte_clinique(foetus.get('remarques'))]
-                details.append((f'Fœtus {rang}', ', '.join(filter(None, faits))))
-            ajouter(f'Grossesse précédente {numero}', details)
-    else:
-        ajouter('Grossesses précédentes', donnees(antecedents, (('resume', ''),)))
+                details = [*donnees(precedente, (('date_debut', 'Début'), ('date_fin', 'Fin'))),
+                           ('AMP', option(precedente.get('amp'), oui_non)),
+                           ('Voie', option(precedente.get('voie'), voies))]
+                for rang, foetus in enumerate(precedente.get('foetus') or [], 1):
+                    if not isinstance(foetus, dict):
+                        continue
+                    faits = [texte_clinique(foetus.get('prenom')), option(foetus.get('sexe'), sexes),
+                             option(foetus.get('issue'), issues), texte_clinique(foetus.get('terme')),
+                             texte_clinique(foetus.get('date_deces')), texte_clinique(foetus.get('remarques'))]
+                    details.append((f'Fœtus {rang}', ', '.join(filter(None, faits))))
+                ajouter(f'Grossesse précédente {numero}', details)
+        else:
+            ajouter('Grossesses précédentes', donnees(antecedents, (('resume', ''),)))
+        ajouter('Facteurs de risque des grossesses précédentes',
+                [('', facteurs_grossesse(antecedents.get('facteurs_precedents')))])
 
     grossesse = groupe('grossesse')
     conception = {'SPONTANEE': 'spontanée', 'AMP': 'AMP'}
     amp = {'FIV': 'FIV', 'ICSI': 'FIV-ICSI', 'IIU': 'IIU', 'DON_OVO': 'don d’ovocyte',
            'DON_SPERME': 'don de sperme', 'STIM': 'stimulation simple'}
-    facteurs = grossesse.get('facteurs') if isinstance(grossesse.get('facteurs'), dict) else {}
-    facteurs_labels = {'hta': 'HTA', 'diabete_gestationnel': 'diabète gestationnel',
-                       'diabete_insulinodependant': 'diabète insulinodépendant', 'tabac': 'tabac', 'alcool': 'alcool'}
-    facteurs_enceinte = [label for cle, label in facteurs_labels.items() if facteurs.get(cle) is True]
+    facteurs = grossesse.get('facteurs')
+    risques = facteurs_grossesse(facteurs)
+    titre_facteurs = 'Facteurs de risque de la grossesse en cours'
     ajouter('Grossesse en cours', [
         ('Mode de conception', option(grossesse.get('mode_conception'), conception)),
         ('Technique', option(grossesse.get('amp_type'), amp)),
@@ -334,8 +379,14 @@ def renseignements_cliniques(clinique, *, gemellaire=False, complement=False, bc
             ('ddg', 'Début'), ('risque_t21', 'Risque T21'), ('bhcg', 'β-hCG'), ('pappa', 'PAPP-A'),
             ('lcc', 'LCC'), ('cn', 'Clarté nucale'), ('histoire_clinique', 'Histoire'), ('contexte_clinique', 'Contexte'),
         ))),
-        ('Facteurs de risque de la grossesse en cours' if gemellaire else 'Facteurs', ', '.join(facteurs_enceinte)),
+        *([] if placenta_isole else [(titre_facteurs if gemellaire or bcba_separes else 'Facteurs', risques)]),
     ])
+    if placenta_isole:
+        autre = ''
+        if isinstance(facteurs, dict) and facteurs.get('autre') is True:
+            detail = texte_clinique(grossesse.get('facteurs_autre_detail'))
+            autre = f'Autre : {detail}' if detail else 'Autre'
+        ajouter(titre_facteurs, [('', risques), ('', autre)])
     return resultats
 
 
@@ -345,13 +396,22 @@ def compte_rendu(cx, numero, doc):
     valeurs = champs(doc)
     comparaison = resultat(cx, numero, doc)
     conditions = doc.get('conditions_masse')
+    commune = doc.get('trame_placenta_commune') is True
     macro = placenta_redaction.macroscopie_sections(
-        valeurs, pp.libelle_percentile(comparaison), nombre, paree=conditions == 'fraiche_paree',
-        z_brut=comparaison['z_brut'])
-    micro = placenta_redaction.microscopie_paragraphes(valeurs, OPTIONS, nombre)
+        valeurs, pp.libelle_percentile(comparaison), nombre, paree=not commune and conditions == 'fraiche_paree',
+        z_brut=comparaison['z_brut'], modele_word=not commune, bcba_separes=commune)
+    if commune:
+        lignes_pesee = placenta_redaction.conditions_et_percentile(
+            conditions, valeurs.get('macro_02'), doc.get('percentile_automatique'))
+        if lignes_pesee:
+            macro.append(('Conditions de pesée et percentile', lignes_pesee))
+    micro = ([[ligne] for ligne in placenta_redaction.microscopie(valeurs, OPTIONS, nombre)] if commune
+             else placenta_redaction.microscopie_paragraphes(valeurs, OPTIONS, nombre))
+    ihc = placenta_immunohistochimie.compte_rendu(valeurs.get('immunohistochimie'))
     administratif = json.loads(courantes(cx, numero).get('administratif', {}).get('donnees_json') or '{}')
     clinique = clinique_placenta(doc, administratif)
-    lignes_cliniques = renseignements_cliniques(clinique)
+    lignes_cliniques = renseignements_cliniques(
+        clinique, bcba_separes=commune, placenta_isole=doc.get('type_examen') == ingest.TYPE_PLACENTA_ISOLE)
     sections = []
     if lignes_cliniques:
         sections.append({'titre': 'Renseignements cliniques', 'lignes': lignes_cliniques,
@@ -361,6 +421,13 @@ def compte_rendu(cx, numero, doc):
          'paragraphes': [' '.join(lignes) for _, lignes in macro]},
         {'titre': 'Microscopie', 'lignes': [ligne for paragraphe in micro for ligne in paragraphe],
          'paragraphes': [' '.join(paragraphe) for paragraphe in micro]},
-        {'titre': 'Conclusion', 'lignes': placenta_redaction.conclusion(valeurs)},
     ])
+    if ihc:
+        sections.append({'titre': 'Étude immunohistochimique', 'lignes': ihc, 'paragraphes': ihc})
+    conclusion = (placenta_redaction.conclusion_structuree(valeurs, OPTIONS['conclusion_01']) if commune
+                  else placenta_redaction.conclusion(valeurs))
+    section_conclusion = {'titre': 'Conclusion', 'lignes': conclusion}
+    if commune:
+        section_conclusion['paragraphes'] = conclusion
+    sections.append(section_conclusion)
     return {'sections': sections, 'clinique': clinique}

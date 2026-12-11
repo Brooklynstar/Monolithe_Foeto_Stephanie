@@ -75,8 +75,16 @@ def importer(cx, racine, brut, nom, dry=False):
     docs, rapports = paquet.get('saisies'), paquet.get('comptes_rendus', [])
     if paquet.get('version') != 1 or not isinstance(numero, str) or not ingest.DOSSIER_RE.fullmatch(numero):
         raise ingest.Refus('Enveloppe de dossier portable invalide.')
-    if not isinstance(docs, list) or not docs or len(docs) > 100 or not isinstance(rapports, list) or len(rapports) > 100:
+    type_examen = paquet.get('type_examen', ingest.TYPE_FOETOPATHOLOGIQUE)
+    if type_examen not in ingest.TYPES_EXAMEN:
+        raise ingest.Refus('Type d’examen inconnu.')
+    if (not isinstance(docs, list) or len(docs) > 100 or (not docs and 'type_examen' not in paquet)
+            or not isinstance(rapports, list) or len(rapports) > 100):
         raise ingest.Refus('Liste de saisies ou de comptes rendus invalide.')
+    placenta_actif = paquet.get('placenta_actif')
+    if placenta_actif is not None and (type_examen != ingest.TYPE_PLACENTA_ISOLE
+                                      or placenta_actif not in ingest.FORMULAIRES_PLACENTAIRES):
+        raise ingest.Refus('Formulaire placentaire actif inconnu.')
     macro_refaite = paquet.get('macro_refaite')
     if macro_refaite not in (None, '', 'fixee'):
         raise ingest.Refus('Signalement de macro inconnu.')
@@ -86,10 +94,16 @@ def importer(cx, racine, brut, nom, dry=False):
             raise ingest.Refus('Toutes les saisies doivent appartenir au même dossier.')
         b = (json.dumps(doc, ensure_ascii=False, sort_keys=True) + '\n').encode()
         d = ingest.lire_enveloppe(b, f"{numero}_{doc.get('module')}.json")
+        if 'type_examen' in d and d['type_examen'] != type_examen:
+            raise ingest.Refus('Le type d’examen d’une saisie diffère de celui du dossier portable.')
+        if type_examen == ingest.TYPE_PLACENTA_ISOLE and d['module'] not in ingest.MODULES_PLACENTA_ISOLE:
+            raise ingest.Refus('Ce module est réservé au parcours fœtopathologique.')
         if d['module'] in modules:
             raise ingest.Refus('Deux saisies pour le même module dans le dossier portable.')
         modules.add(d['module'])
         enveloppes.append((d, b))
+    if placenta_actif is not None and placenta_actif not in modules:
+        raise ingest.Refus('Le formulaire placentaire actif est absent du dossier portable.')
     for r in rapports:
         try:
             if not isinstance(r, dict):
@@ -110,6 +124,7 @@ def importer(cx, racine, brut, nom, dry=False):
     avant = set((racine / 'archive' / numero).rglob('*.json'))
     cx.execute('SAVEPOINT dossier_portable')
     try:
+        cx.execute('INSERT INTO dossiers (numero, type_examen) VALUES (?, ?)', (numero, type_examen))
         for doc, b in sorted(enveloppes, key=lambda x: x[0]['module'] != 'administratif'):
             ingest.ingerer(cx, racine, b, f"{numero}_{doc['module']}.json")
         for g, version, texte, operateur, fmt in crs:
@@ -119,7 +134,11 @@ def importer(cx, racine, brut, nom, dry=False):
         cx.execute('UPDATE dossiers SET remarques=?, assigne_a=?, macro_refaite=? WHERE numero=?',
                    (titre or None, str(paquet.get('operateur') or '')[:100] or None, macro_refaite or None, numero))
         cible = racine / 'archive' / numero / ('dossier_' + ingest.sha256(brut)[:16] + '.json')
+        cible.parent.mkdir(parents=True, exist_ok=True)
         cible.write_bytes(brut)
+        if placenta_actif is not None:
+            cx.execute('UPDATE dossiers SET placenta_actif=? WHERE numero=?', (placenta_actif, numero))
+            ingest.majuscule_statut(cx, numero)
         cx.execute('RELEASE SAVEPOINT dossier_portable')
     except Exception:
         cx.execute('ROLLBACK TO SAVEPOINT dossier_portable')

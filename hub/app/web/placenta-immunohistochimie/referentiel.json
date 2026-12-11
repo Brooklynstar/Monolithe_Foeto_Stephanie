@@ -10,12 +10,15 @@
   },
   "anticorps": [
     {"id": "cd3",    "nom": "CD3",   "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
+    {"id": "cd15", "nom": "CD15", "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
     {"id": "cd20",   "nom": "CD20",  "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
     {"id": "cd68",   "nom": "CD68",  "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
     {"id": "cd8",    "nom": "CD8",   "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
     {"id": "p57",    "nom": "p57",   "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
     {"id": "cd138",  "nom": "CD138", "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
     {"id": "mum1",   "nom": "MUM1",  "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
-    {"id": "cd34",   "nom": "CD34",  "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null}
+    {"id": "cd34",   "nom": "CD34",  "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
+    {"id": "cmv", "nom": "CMV", "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null},
+    {"id": "parvovirus_b19", "nom": "Parvovirus B19", "clone": null, "fournisseur": null, "reference_commerciale": null, "informations_techniques": null}
   ]
 }

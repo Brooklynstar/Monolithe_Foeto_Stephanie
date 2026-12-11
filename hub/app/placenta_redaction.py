@@ -62,6 +62,16 @@ def macroscopie(valeurs, position, nombre, *, paree=False, bcba_separes=False):
     return [ligne for _, lignes in sections for ligne in lignes]
 
 
+def conditions_et_percentile(conditions, percentile, automatique):
+    lignes = []
+    condition = {'fraiche_paree': 'Pièce fraîche parée.', 'fixe': 'Pièce fixée.'}.get(conditions)
+    if condition:
+        lignes.append(f'Conditions de pesée : {condition}')
+    if automatique is not True and isinstance(percentile, str) and percentile.strip():
+        lignes.append(phrase('Percentile placentaire renseigné : ' + percentile.strip()))
+    return lignes
+
+
 def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None, modele_word=True,
                          bcba_separes=False):
     def valeur_mesuree(cle):
@@ -185,6 +195,11 @@ def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None,
     if bcba_separes:
         ajouter_remarque('releve_cordon_particularites_autre', 'Particularités du cordon')
     ajouter_remarque('releve_remarques_cordon', 'Cordon')
+    if bcba_separes:
+        reperage = valeurs.get('reperage_cordon')
+        if reperage in ('Repéré par un clamp', 'Repéré par deux clamps', 'Non repéré'):
+            lignes.append('Cordon ombilical — ' + reperage.lower() + '.')
+        ajouter_remarque('reperage_cordon_autre', 'Repérage du cordon')
     sections.append(('Cordon', lignes))
 
     lignes = []
@@ -437,4 +452,38 @@ def conclusion(valeurs):
         final = liste([{1: 'I', 2: 'II', 3: 'III'}[i] for i in sorted(grades)])
         lignes.append(f'À relire : la microscopie indique un grade {micro} pour l’intervillite '
                       f'chronique, alors que la conclusion indique {final}.')
+    return lignes
+
+
+def conclusion_structuree(valeurs, options):
+    choix = choix_bruts(valeurs.get('conclusion_01'))
+    # Rattacher les précisions au diagnostic correspondant s’il a été coché.
+    groupes = {
+        4: (5, 6, 7),
+        8: (9, 10),
+        12: (13, 14),
+        20: (21, 22, 23, 24),
+    }
+    resultats = {}
+    for parent, indices in groupes.items():
+        details = [options[i] for i in indices if options[i] in choix]
+        libelle_parent = options[parent]
+        if libelle_parent in choix and details:
+            base = conclusion({'conclusion_01': libelle_parent})[0].rstrip('.')
+            resultats[libelle_parent] = phrase(base + ' (' + liste(details) + ')')
+            choix = [v for v in choix if v not in details]
+    lignes = []
+    for v in choix:
+        if v in resultats:
+            lignes.append(resultats[v])
+        elif v == options[16]:
+            lignes.append('Il n’est pas observé de réponse inflammatoire fœtale.')
+        elif v in options[17:20]:
+            observation = libelle(v).removeprefix('avec ')
+            lignes.append(phrase('On observe une ' + observation))
+        elif any(v == options[i] for indices in groupes.values() for i in indices):
+            lignes.append(phrase('La qualification retenue est « ' + libelle(v) + ' »'))
+        else:
+            lignes.extend(conclusion({'conclusion_01': v}))
+    lignes.extend(ligne for ligne in conclusion(valeurs) if ligne.startswith('À relire :'))
     return lignes

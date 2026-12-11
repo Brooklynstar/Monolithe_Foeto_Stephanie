@@ -1,6 +1,64 @@
 <!-- SPDX-License-Identifier: CC-BY-NC-SA-4.0 -->
 # Placenta 1.1.0 — présentation Monolithe et calculs intégrés
 
+## Mutualisation dans Monolithe Bordeaux
+
+Depuis le hub, les deux types d’examen ouvrent la même trame médicale pour chaque configuration. Le parcours fœtopathologique enchaîne Dossier, Macroscopie, Microscopie et Conclusion. Il lit le terme et les autres données disponibles dans le dossier. Le parcours placentaire seul présente en plus Identité, Circuit du prélèvement, Grossesse actuelle, Antécédents médicaux et Facteurs de risque de la grossesse en cours. Les sections médicales y sont numérotées de 7 à 9.
+
+Après création d’un examen placentaire seul, le hub ouvre directement le choix du formulaire placentaire. Le titre du formulaire indique la configuration. Les sections 1 à 6 recueillent les données administratives et cliniques. Si le dossier comporte une ancienne saisie administrative, ses valeurs restent disponibles dans le formulaire et les corrections sont enregistrées avec le placenta.
+
+Dans Grossesse actuelle, les champs sont alignés par paire, avec un bloc Poids de naissance et Sexe par enfant. Les antécédents FCF, FCS et IVG ont chacun leur champ. « Grossesses précédentes » est omise du formulaire et du compte rendu placentaire seul. Les données historiques de cette rubrique restent dans le dossier. Les deux modalités de diabète gestationnel sous régime sont exclusives dans les facteurs de risque de la grossesse en cours. La case « Autre » ouvre un champ de précision, restitué dans le compte rendu lorsque la case est cochée.
+
+### Audit et corrections par rubrique
+
+| Rubrique | Divergence relevée avant mutualisation | Correction et différence conservée |
+|---|---|---|
+| Organisation et navigation | Le singleton associait des champs cliniques à la macroscopie et utilisait ses propres contrôles. Les gémellaires présentaient les renseignements dans l’éditeur quel que soit le parcours. | La navigation et la numérotation dépendent du parcours. Les champs médicaux et les composants interactifs sont identiques entre les deux parcours à configuration égale. |
+| Antécédents médicaux et obstétricaux | « Autre » nécessitait une sélection préalable dans les antécédents médicaux. Les deux modalités sous régime étaient absentes des facteurs de la grossesse en cours. | « Autre » est saisissable immédiatement dans les antécédents médicaux. Les deux modalités sous régime sont proposées pour la grossesse en cours du placenta seul. Le compte rendu de l’examen complet conserve la restitution des facteurs des grossesses précédentes. |
+| Galette placentaire | Le relevé singleton empilait les mesures et la présentation des placentas fusionnés divergeait de celle des séparés. En MCBA et MCMA, les sections médicales étaient indisponibles. | Ordre commun pour poids, percentile, conditions de pesée, dimensions, forme et complétude. Les mesures d’ensemble, la distance entre insertions et le pourcentage territorial restent propres aux BCBA fusionnés. Les deux monochoriales ont une seule masse examinée. |
+| Terme et calculs | Le singleton disposait de la table Redline et d’une liaison avec Macro placenta. Plusieurs présentations du terme coexistaient. | Terme lu dans les renseignements cliniques et affiché en macroscopie. Abaque, bornes, conditions, reprise explicite des mesures et gestion des divergences conservés pour le singleton. La transcription manuelle du percentile gémellaire reste possible. |
+| Membranes et plaques | Les variantes du formulaire divergeaient sur les libellés, les champs libres et les champs conditionnels. | Insertion, aspect et remarques des membranes emploient les mêmes contrôles. Le pourcentage de circonférence est conditionné à l’insertion. Les plaques choriale et basale présentent Aspect et Autre. La mention histologique de membrane bichoriale reste propre au BCBA fusionné. |
+| Cordon | Le singleton et les fusionnés avaient des regroupements, intitulés et contrôles distincts. | Insertion, longueur compacte, vaisseaux, repérage, spiralisation, particularités et remarques partagent les mêmes choix et champs libres. En MCBA et MCMA les deux cordons sont décrits indépendamment de la masse commune. |
+| Tranches et prélèvements | Taille maximale, présentation des remarques, mesure de la NIDF et total des blocs divergeaient. | Ordre, unités et règles de saisie communs pour infarctus, thrombose sous-choriale, hématome décidual basal, kyste trophoblastique, thrombose intervilleuse et NIDF. NIDF en pourcentage du volume. La description historique de thrombose reste accessible si elle était renseignée. Les BCBA ont un total de blocs commun. |
+| Microscopie | La plaque choriale et l’ordre des rubriques figuraient différemment selon la variante. Certaines options du relevé singleton avaient un périmètre propre. | Amnios, membranes, cordon, plaque choriale (vaisseaux, amnios, inflammation), plaque basale, villosités, chambre intervilleuse et lésions sont construits dans le même ordre, avec les mêmes composants. Les options historiques du relevé réservées au singleton restent disponibles dans cette indication. En monochorial, la microscopie du cordon est propre à chaque jumeau. |
+| Immunohistochimie | La saisie et la restitution étaient intégrées uniquement aux deux placentas du BCBA séparé. | Un référentiel, un formulaire et un rédacteur communs. CD15 est entre CD3 et CD20. CMV et Parvovirus B19 sont disponibles. « Autre » est directement saisissable. Une étude par placenta ou territoire en BCBA et une par masse en singleton, MCBA et MCMA. |
+| Conclusion | Le singleton utilisait une restitution distincte. Les monochoriales étaient à l’état d’ébauche. | Libellés et rédaction structurée partagés pour les conclusions déjà développées. Les conclusions spécifiques de MCBA et MCMA sont verrouillées et le compte rendu identifie la configuration. |
+| Compte rendu et copie Word | Les gabarits autonomes et le compte rendu complet présentaient le placenta et l’immunohistochimie différemment. | Les constatations communes passent par le même rédacteur. L’immunohistochimie suit la microscopie correspondante. Les rubriques vides sont omises. Le compte rendu autonome inclut les renseignements cliniques utiles. Le compte rendu complet intègre les constatations placentaires au dossier. |
+
+### Répartition des composants
+
+- `Macro/placenta_gemellaire.html` construit les sections selon le parcours et la configuration en réutilisant les mêmes contrôles de saisie, calendriers, rubriques anatomiques et gestionnaires de champs conditionnels. Les variantes des formulaires par configuration et par jumeau sont remplacées par une construction paramétrée à partir de `hub/app/placenta_formulaire.json`.
+- `hub/app/web/placenta-immunohistochimie/` porte le référentiel et l’éditeur commun. `hub/app/placenta_immunohistochimie.py` produit le texte commun. Les références techniques des nouveaux anticorps restent à renseigner.
+- `hub/app/placenta_redaction.py` porte la rédaction macroscopique, microscopique et les conclusions structurées. Les assemblages du compte rendu déterminent le nombre et l’intitulé des entités. Les gabarits partagent les rubriques du compte rendu et leurs conditions d’affichage.
+- Les données singleton continuent d’utiliser les sections et clés du module historique. Les données gémellaires continuent d’utiliser leurs configurations. Les champs de cordon monochoriaux restent attribués à chaque jumeau. Une constatation ancienne par jumeau n’est pas attribuée automatiquement à la masse commune.
+- Le formulaire singleton historique reste accessible à son adresse directe pour les anciens raccourcis. Les dix parcours du hub utilisent la trame commune.
+
+### Points médicaux à reprendre
+
+| Configuration | Points à préciser lors de la validation médicale |
+|---|---|
+| BCBA à placentas fusionnés | Description de la fusion et répartition des constatations entre l’ensemble et les territoires. Préciser les conclusions qui dépendent de cette répartition et l’interprétation du poids. |
+| MCBA | Description spécifique de la cloison et de son insertion, limites des territoires, cartographie vasculaire et critères de conclusion correspondants. |
+| MCMA | Description propre à la poche commune, rapports entre cordons et partage de la masse. Préciser les critères de conclusion correspondants. |
+
+Les abaques gémellaires et les règles de conclusion monochoriales nécessitent une validation médicale avant intégration.
+
+### Recette Chrome
+
+| Configuration | Examen fœtopathologique complet | Examen placentaire seul |
+|---|---|---|
+| Singleton | Réussi | Réussi |
+| BCBA à placentas séparés | Réussi | Réussi |
+| BCBA à placentas fusionnés | Réussi | Réussi |
+| MCBA | Réussi | Réussi |
+| MCMA | Réussi | Réussi |
+
+Chaque essai utilise un dossier fictif et vérifie l’accès depuis le hub, le plan du formulaire, la récupération du terme, la saisie macroscopique et microscopique, le CD15 avec précision seule, la sauvegarde, la réouverture et le compte rendu. La comparaison des identifiants et types de champs médicaux contrôle l’identité des deux parcours pour chaque configuration. Les essais monochoriaux contrôlent le verrouillage de la conclusion spécifique. Le test de copie contrôlait le contenu HTML transmis par Chrome au presse-papiers pour Word. Le collage et la pagination dans Microsoft Word restent à contrôler.
+
+Pour les cinq parcours placentaires seuls, la recette vérifie aussi le titre à l’ouverture et à la réouverture, l’alignement des paires de champs, la symétrie des blocs jumeaux, le champ FCF et les nouveaux facteurs de risque. L’alignement et les espacements ont été mesurés à des largeurs de 390 et 1 280 px. La recette contrôle l’omission de la rubrique retirée du compte rendu avec un dossier qui contient encore ses données historiques.
+
+## Historique du module singleton
+
 Les corrections sont réalisées sur `module_placenta`, puis fusionnées dans
 `test-integration`. Point de départ de cette correction :
 `ecac7375bc6823ed5d9ce8b393bda28b6790bd5c` pour la branche source,

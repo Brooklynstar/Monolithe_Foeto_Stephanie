@@ -217,6 +217,10 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
         """Les thèmes des modules servis. Voir web/themes.css."""
         return send_file(ICI / "web" / "themes.css", mimetype="text/css")
 
+    @app.get("/percentiles-placenta.js")
+    def script_percentiles_placenta():
+        return send_file(ICI / "web" / "percentiles_placenta.js", mimetype="application/javascript")
+
     @app.get("/akinator.js")
     def akinator_js():
         """Le moteur bayésien de la page Biblio — transposé de data.pazuzu.uk."""
@@ -291,8 +295,33 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
             cx.close()
         index["base"] = racine.name
         index["servi"] = True
+        index["parcours_placenta"] = True
         index["modules"] = modules_disponibles(depot)
         return jsonify(index)
+
+    @app.post("/api/dossiers")
+    def api_creer_dossier():
+        corps = request.get_json(silent=True)
+        if not isinstance(corps, dict) or not isinstance(corps.get('numero'), str):
+            return erreur('Numéro de dossier attendu.')
+        numero = corps['numero'].strip().upper()
+        type_examen = corps.get('type_examen')
+        if not DOSSIER_OK.fullmatch(numero):
+            return erreur('Numéro de dossier invalide.')
+        if type_examen not in ingest.TYPES_EXAMEN:
+            return erreur('Choisir un type d’examen.')
+        cx = base()
+        try:
+            cur = cx.execute('INSERT OR IGNORE INTO dossiers (numero, type_examen) VALUES (?, ?)',
+                             (numero, type_examen))
+            if not cur.rowcount:
+                return erreur('Ce numéro existe déjà. Rouvrir le dossier existant.', 409)
+            journal(cx, 'info', 'Dossier créé.', dossier=numero)
+            cx.commit()
+            ecrire_index(cx, racine)
+            return jsonify({'numero': numero, 'type_examen': type_examen}), 201
+        finally:
+            cx.close()
 
     @app.get("/api/dossiers/<numero>")
     def api_dossier(numero):
@@ -375,6 +404,7 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
             paquet = {'type': 'monolithe_dossier', 'version': 1, 'dossier': numero,
                       'nom': d['remarques'], 'operateur': d['assigne_a'],
                       'macro_refaite': d['macro_refaite'],
+                      'type_examen': d['type_examen'], 'placenta_actif': d['placenta_actif'],
                       'saisies': docs, 'comptes_rendus': rapports}
             reponse = jsonify(paquet)
             reponse.headers['Content-Disposition'] = f'attachment; filename="{numero}.json"'
@@ -741,7 +771,10 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
         mods = modules_disponibles(depot)
         if slug not in mods:
             return erreur("module inconnu", 404)
-        html = Path(mods[slug]["chemin"]).read_text(encoding="utf-8")
+        source = Path(mods[slug]["chemin"])
+        if slug == "placenta" and request.args.get("cadre_dossier") == "1":
+            source = Path(mods["placenta_gemellaire"]["chemin"])
+        html = source.read_text(encoding="utf-8")
         greffe = '<script src="/liaison.js"></script>\n</body>'
         # La DERNIÈRE balise fermante, pas la première : un module peut porter
         # d'autres documents dans son corps — l'étui de microscopie embarque
@@ -758,7 +791,19 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
     # ── Comptes rendus ─────────────────────────────────────────────────────
     @app.get("/api/gabarits")
     def api_gabarits():
-        return jsonify({"gabarits": compte_rendu.gabarits_disponibles(),
+        gabarits = compte_rendu.gabarits_disponibles()
+        numero = request.args.get('dossier')
+        if numero:
+            cx = base()
+            try:
+                dossier = cx.execute('SELECT type_examen, placenta_actif FROM dossiers WHERE numero=?',
+                                     (numero,)).fetchone()
+            finally:
+                cx.close()
+            if dossier and dossier['type_examen'] == ingest.TYPE_PLACENTA_ISOLE:
+                actif = dossier['placenta_actif']
+                gabarits = {cle: valeur for cle, valeur in gabarits.items() if cle == actif}
+        return jsonify({"gabarits": gabarits,
                         "jinja": compte_rendu.JINJA,
                         "references": {"dispo": refs.dispo, "sources": refs.sources,
                                        "erreurs": refs.erreurs}})
@@ -909,13 +954,15 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
         cx = base()
         try:
             manque = []
-            for r in cx.execute("SELECT numero, statut FROM dossiers ORDER BY numero"):
+            for r in cx.execute("SELECT numero, statut, type_examen, placenta_actif FROM dossiers ORDER BY numero"):
                 vus = {x[0] for x in cx.execute(
                     "SELECT module FROM saisies WHERE dossier=? AND courant=1",
                     (r["numero"],))}
                 vus = {slot(m) for m in vus}
-                absents = [m for m in ORDRE_MODULES
-                           if m not in vus and m not in MODULES_FACULTATIFS]
+                if r['type_examen'] == ingest.TYPE_PLACENTA_ISOLE:
+                    absents = [] if r['placenta_actif'] in vus else ['placenta']
+                else:
+                    absents = [m for m in ORDRE_MODULES if m not in vus and m not in MODULES_FACULTATIFS]
                 if absents:
                     manque.append({"dossier": r["numero"], "statut": r["statut"],
                                    "modules": absents})
@@ -1161,6 +1208,15 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
             return erreur("ecartees : liste d'identifiants attendue")
         cx = base()
         try:
+            dossier = cx.execute('SELECT type_examen, placenta_actif FROM dossiers WHERE numero=?',
+                                 (numero,)).fetchone()
+            if dossier and dossier['type_examen'] == ingest.TYPE_PLACENTA_ISOLE:
+                actif = dossier['placenta_actif']
+                if actif is None:
+                    return erreur('Enregistrer d’abord le formulaire placentaire de ce dossier.')
+                if corps.get('gabarit') and gabarit != actif:
+                    return erreur('Ce gabarit ne correspond pas au formulaire placentaire actif.')
+                gabarit = actif
             if gabarit == 'complet' and conclusion is not None:
                 if not cx.execute('SELECT 1 FROM dossiers WHERE numero=?', (numero,)).fetchone():
                     return erreur(f'Dossier {numero} inconnu', 404)

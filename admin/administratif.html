@@ -413,6 +413,7 @@ var TRAME = [
     { k:"fdr",            l:"Facteurs de risque",    t:"chks", w:true, o:[
         ["hta","HTA"],["diabete","Diabète"],["tabac","Tabac"],["alcool","Alcool"]
     ]},
+    { k:"fdr_autre_detail", l:"Autre — facteur de risque maternel", t:"txt", w:true },
     { k:"fdr_commentaire", l:"Commentaire",          t:"txt", w:true },
     { k:"atcd_medicaux",  l:"Antécédents médicaux",  t:"txt", w:true },
     { k:"traitements",    l:"Traitements en cours",  t:"txt", w:true }
@@ -424,7 +425,12 @@ var TRAME = [
     { k:"gestite",        l:"Gestité",               t:"num", min:1, max:25,
       hint:"Grossesses au total, celle-ci comprise." },
     { k:"parite",         l:"Parité",                t:"num", min:0, max:25,
-      hint:"Accouchements ≥ 22 SA." }
+      hint:"Accouchements ≥ 22 SA." },
+    { k:"facteurs_precedents", l:"Facteurs de risque des grossesses précédentes", t:"chks", w:true, o:[
+        ["diabete_equilibre_regime","Diabète gestationnel équilibré sous régime"],
+        ["diabete_non_equilibre_regime","Diabète gestationnel non équilibré sous régime"],
+        ["diabete_insulinodependant","Diabète gestationnel insulino-dépendant"]
+    ]}
   ]},
 
   { id:"grossesse", titre:"Grossesse en cours", chrono:true, champs:[
@@ -434,6 +440,10 @@ var TRAME = [
         ["FIV","FIV"],["ICSI","FIV-ICSI"],["IIU","IIU"],
         ["DON_OVO","Don d'ovocyte"],["DON_SPERME","Don de sperme"],
         ["STIM","Stimulation simple"]
+    ]},
+    { k:"facteurs", l:"Facteurs de risque de la grossesse", t:"chks", w:true, o:[
+        ["hta","HTA"],["diabete_gestationnel","Diabète gestationnel"],
+        ["diabete_insulinodependant","Diabète gestationnel insulino-dépendant"],["tabac","Tabac"],["alcool","Alcool"]
     ]},
     { k:"ddg",            l:"Début de grossesse",    t:"dat",
       hint:"Sans DDG, pas d'identité fœtale possible dans BaMaRa." },

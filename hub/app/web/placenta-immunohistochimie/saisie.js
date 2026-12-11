@@ -65,8 +65,9 @@
 
     function sauvegarder() {
       const saisie = {};
-      if (contextes.size) saisie.contextes = [...contextes];
-      if (contextes.has("autre") && autre.value.trim()) saisie.contexte_autre = autre.value;
+      const selection = [...contextes].filter(code => code !== "autre");
+      if (selection.length) saisie.contextes = selection;
+      if (autre.value.trim()) saisie.contexte_autre = autre.value;
       if (anticorps.size) saisie.anticorps = [...anticorps.values()].map(ligne => ({...ligne}));
       enregistrer(Object.keys(saisie).length ? saisie : null);
     }
@@ -74,11 +75,11 @@
     const contexte = element("fieldset", "", "field large");
     contexte.append(element("legend", "Contexte de l’étude"));
     const choix = element("div", "", "chips");
-    const saisieAutre = element("label", "Précision du contexte", "ihc-autre");
+    const saisieAutre = element("label", "Autre", "ihc-autre");
     saisieAutre.append(autre);
-    saisieAutre.hidden = !contextes.has("autre");
     autre.addEventListener("input", sauvegarder);
     for (const [id, nom] of Object.entries(catalogue.contextes)) {
+      if (id === "autre") continue;
       const etiquette = element("label", "", "chip");
       const entree = element("input");
       entree.type = "checkbox";
@@ -88,7 +89,6 @@
         etiquette.classList.toggle("on", entree.checked);
         if (entree.checked) contextes.add(id);
         else contextes.delete(id);
-        saisieAutre.hidden = !contextes.has("autre");
         sauvegarder();
       });
       etiquette.append(entree, element("span", nom));

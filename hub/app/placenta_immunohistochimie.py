@@ -17,17 +17,18 @@ def compte_rendu(etude):
     if not isinstance(etude, dict):
         return []
     lignes = []
+    selection = []
     contextes = etude.get('contextes')
+    detail = texte(etude.get('contexte_autre'))
     if isinstance(contextes, list) and contextes:
         libelles = json.loads((RESSOURCES / 'referentiel.json').read_text(encoding='utf-8'))['contextes']
-        selection = []
         for code in dict.fromkeys(v for v in contextes if isinstance(v, str) and v in libelles):
-            libelle = libelles[code]
-            if code == 'autre' and (detail := texte(etude.get('contexte_autre'))):
-                libelle += f' ({detail})'
-            selection.append(libelle)
-        if selection:
-            lignes.append(phrase('Contexte de l’étude — ' + liste(selection)))
+            if code != 'autre' or not detail:
+                selection.append(libelles[code])
+    if detail:
+        selection.append(f'Autre ({detail})')
+    if selection:
+        lignes.append(phrase('Contexte de l’étude — ' + liste(selection)))
 
     anticorps = etude.get('anticorps')
     if isinstance(anticorps, list):

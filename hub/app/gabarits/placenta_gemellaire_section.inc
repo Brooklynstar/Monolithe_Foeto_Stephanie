@@ -1,19 +1,18 @@
-{% from 'placenta_rubriques.inc' import titre_placenta %}
+{% from 'placenta_rubriques.inc' import titre_placenta, sous_titre_placenta, paragraphes_placenta %}
 {% macro titre(t, niveau) %}
 {% if placenta_gemellaire_html %}
-<h{{ niveau }} style="font:inherit;text-decoration:underline;margin:5pt 0 2pt;break-after:avoid;page-break-after:avoid">{{ t }}</h{{ niveau }}>
+{{ sous_titre_placenta(t, niveau) }}
 {% else %}
 {{ t }}
 {% endif %}
 {% endmacro %}
 {% macro paragraphes(lignes) %}
-{% for ligne in lignes %}
 {% if placenta_gemellaire_html %}
-<p style="margin:0 0 2pt;white-space:pre-line">{{ ligne }}</p>
+{{ paragraphes_placenta(lignes) }}
 {% else %}
-{{ ligne }}
-{% endif %}
+{% for ligne in lignes %}{{ ligne }}
 {% endfor %}
+{% endif %}
 {% endmacro %}
 
 {% if placenta_gemellaire_html %}
@@ -31,21 +30,21 @@ PLACENTA GÉMELLAIRE
 {% set distance = placenta_gemellaire.distance | default('') %}
 {% if placenta_gemellaire.ensemble or distance or echantillonnage or placenta_gemellaire.placentas | selectattr('macroscopie') | list %}
 {{ titre('Macroscopie', 3) }}
-{% for ligne in placenta_gemellaire.ensemble %}{{ paragraphes([ligne]) }}{% endfor %}
+{{ paragraphes(placenta_gemellaire.ensemble) }}
 {% for placenta in placenta_gemellaire.placentas %}
 {% if placenta.macroscopie %}
-{{ titre(('Placenta jumeau ' if separes else 'Placenta ') ~ loop.index, 4) }}
+{{ titre(placenta.titre or (('Placenta jumeau ' if separes else 'Placenta ') ~ loop.index), 4) }}
 {{ paragraphes(placenta.macroscopie) }}
 {% endif %}
 {% endfor %}
-{{ paragraphes([echantillonnage or distance] | select | list) }}
+{{ paragraphes([distance, echantillonnage] | select | list) }}
 {% endif %}
 {% if placenta_gemellaire.placentas | selectattr('microscopie') | list
-   or (separes and placenta_gemellaire.placentas | selectattr('immunohistochimie') | list) %}
+   or placenta_gemellaire.placentas | selectattr('immunohistochimie') | list %}
 {{ titre('Microscopie', 3) }}
 {% for placenta in placenta_gemellaire.placentas %}
 {% if placenta.microscopie or placenta.immunohistochimie %}
-{{ titre(('Jumeau ' if separes else 'Placenta ') ~ loop.index, 4) }}
+{{ titre(placenta.titre or (('Jumeau ' if separes else 'Placenta ') ~ loop.index), 4) }}
 {{ paragraphes(placenta.microscopie) }}
 {% if placenta.immunohistochimie %}
 {{ titre('Étude immunohistochimique', 5) }}

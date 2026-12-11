@@ -4,7 +4,7 @@
 {% else %}
 PLACENTA
 {% endif %}
-{% for section in placenta_formulaire.sections %}
+{% for section in placenta_formulaire.sections if section.paragraphes or section.lignes %}
 {% if placenta_html and section.paragraphes is defined %}
 {{ rubrique_placenta(section) -}}
 {% elif section.paragraphes is defined %}
