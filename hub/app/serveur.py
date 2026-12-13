@@ -57,6 +57,8 @@ import biometrie
 import cr as compte_rendu
 import ingest
 import perinatal
+import placenta_configuration
+import placenta_gemellaire
 import placenta_immunohistochimie
 import placenta_liaison
 import trame_normale
@@ -329,7 +331,7 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
             return erreur("numéro de dossier inutilisable (lettres, chiffres, . _ -)")
         cx = base()
         try:
-            d = cx.execute("SELECT * FROM vue_dossiers WHERE numero=?", (numero,)).fetchone()
+            d = cx.execute(ingest.vue_dossiers_placenta() + ' WHERE v.numero=?', (numero,)).fetchone()
             if not d:
                 return erreur("dossier inconnu", 404)
             saisies = []
@@ -343,6 +345,54 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
                      FROM saisies WHERE dossier=? AND courant=0 ORDER BY ingere_at DESC""",
                 (numero,))]
             return jsonify({**dict(d), "saisies": saisies, "historique": historique})
+        finally:
+            cx.close()
+
+    @app.put("/api/dossiers/<numero>/configuration-placenta")
+    def api_configuration_placenta(numero):
+        corps = request.get_json(silent=True)
+        choix = corps.get('configuration') if isinstance(corps, dict) else None
+        if not DOSSIER_OK.fullmatch(numero) or choix not in ingest.CONFIGURATIONS_PLACENTAIRES:
+            return erreur('Configuration placentaire invalide.')
+        cx = base()
+        try:
+            cx.execute('BEGIN IMMEDIATE')
+            d = cx.execute(
+                'SELECT configuration_placenta, placenta_actif, type_examen FROM dossiers WHERE numero=?', (numero,)
+            ).fetchone()
+            if not d:
+                return erreur('Dossier inconnu.', 404)
+            saisies = cx.execute(
+                """SELECT module, donnees_json FROM saisies WHERE dossier=? AND courant=1
+                     AND module IN ('placenta','placenta_gemellaire')
+                     ORDER BY (module = ?) DESC, module DESC""", (numero, d['placenta_actif'])
+            ).fetchall()
+            active = d['configuration_placenta']
+            if not active and saisies:
+                saisie = saisies[0]
+                active = ingest.configuration_placentaire(saisie['module'], json.loads(saisie['donnees_json']))
+            if active and active != choix and corps.get('precedente') != active:
+                return erreur('La configuration placentaire de ce dossier est déjà sélectionnée.', 409)
+            cx.execute('UPDATE dossiers SET configuration_placenta=? WHERE numero=?', (choix, numero))
+            if active and active != choix:
+                docs = {s['module']: json.loads(s['donnees_json']) for s in saisies}
+                source = docs.get(placenta_configuration.module(active), {})
+                module = placenta_configuration.module(choix)
+                destination = docs.get(module, {})
+                if source or destination:
+                    doc = placenta_configuration.reprendre(source, destination, active, choix)
+                    doc.update(dossier=numero, module=module, schema_version='0.1.0',
+                               module_version=destination.get('module_version') or source.get('module_version') or '1.0.0',
+                               type_examen=d['type_examen'], operateur=source.get('operateur') or destination.get('operateur'),
+                               exported_at=ingest.dt.datetime.now(ingest.dt.timezone.utc).isoformat())
+                    ingerer(cx, racine, json.dumps(doc, ensure_ascii=False).encode(),
+                            f'{numero}_{module}.json', provenance='poste')
+                journal(cx, 'info', 'Configuration placentaire modifiée.', dossier=numero)
+            cx.commit()
+            ecrire_index(cx, racine)
+            return jsonify({'configuration_placenta': choix})
+        except Refus as e:
+            return erreur(str(e), 422)
         finally:
             cx.close()
 
@@ -405,6 +455,7 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
                       'nom': d['remarques'], 'operateur': d['assigne_a'],
                       'macro_refaite': d['macro_refaite'],
                       'type_examen': d['type_examen'], 'placenta_actif': d['placenta_actif'],
+                      'configuration_placenta': d['configuration_placenta'],
                       'saisies': docs, 'comptes_rendus': rapports}
             reponse = jsonify(paquet)
             reponse.headers['Content-Disposition'] = f'attachment; filename="{numero}.json"'
@@ -754,7 +805,19 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
 
     @app.get("/api/trame-placenta-gemellaire")
     def api_trame_placenta_gemellaire():
+        if request.args.get('mise_en_page') == 'gemellaire':
+            return jsonify(sections=placenta_liaison.DEFINITION, introductions=placenta_gemellaire.CONFIGURATIONS,
+                           methode=placenta_gemellaire.METHODE_MICROSCOPIQUE,
+                           membranes=placenta_gemellaire.MEMBRANES_INTERAMNIOTIQUES,
+                           trophicite=placenta_gemellaire.TROPHICITE)
         return jsonify(placenta_liaison.DEFINITION)
+
+    @app.get("/api/percentile-masse-placentaire-gemellaire")
+    def api_percentile_masse_gemellaire():
+        return jsonify(percentiles_placenta.position_masse_gemellaire(
+            request.args.get('configuration'), placenta_liaison.nombre(request.args.get('terme')),
+            placenta_liaison.nombre(request.args.get('masse')), request.args.get('conditions'),
+        ))
 
     @app.get("/placenta-immunohistochimie/<fichier>")
     def ressources_immunohistochimie(fichier):

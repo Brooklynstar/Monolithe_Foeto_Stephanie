@@ -10,6 +10,40 @@ BIBLIO_REDLINE = ('Redline RW, Boyd TK, Roberts DJ (dir.). Placental and Gestati
                   'Cambridge University Press, 2017, annexe 3, p. 336. DOI 10.1017/9781316848616.039.')
 METHODE = 'Interpolation linéaire entre P10, P50 et P90 ; sans extrapolation ni loi normale.'
 
+# Pinar et al., 1996, tableau 2, DOI 10.1080/15513819609168713.
+# Poids total frais et paré. La colonne centrale publiée est une moyenne.
+PINAR_P10_P25_P75_P90 = (
+    (161, 185, 239, 263), (166, 190, 245, 270), (176, 202, 260, 286),
+    (191, 219, 282, 310), (210, 241, 311, 343), (232, 267, 346, 382),
+    (257, 297, 386, 426), (284, 330, 430, 475), (314, 365, 478, 528),
+    (345, 401, 527, 584), (377, 439, 579, 641), (409, 478, 631, 700),
+    (441, 516, 683, 758), (472, 554, 734, 815), (503, 590, 783, 870),
+    (531, 624, 830, 923), (558, 656, 873, 971), (582, 684, 912, 1014),
+    (602, 708, 945, 1051), (619, 728, 972, 1082), (631, 743, 993, 1105),
+    (639, 753, 1005, 1118), (642, 756, 1009, 1123),
+)
+
+
+def position_masse_gemellaire(configuration, terme, masse, conditions):
+    if configuration not in ('bcba_fusionnes', 'mcba'):
+        return {'motif': 'Pas de référentiel distinct validé pour la masse placentaire MCMA.'}
+    if conditions != 'fraiche_paree':
+        return {'motif': 'Comparaison Pinar réservée à une masse totale fraîche parée.'}
+    if terme is None or not 19 <= terme <= 41 or terme != int(terme):
+        return {'motif': 'Tableau Pinar exploité de 19 à 41 SA entières.'}
+    if masse is None or masse <= 0:
+        return {'motif': 'Renseigner le poids total.'}
+    seuils = PINAR_P10_P25_P75_P90[int(terme) - 19]
+    percentiles = (10, 25, 75, 90)
+    if masse < seuils[0]:
+        return {'position': '< P10'}
+    for rang, (centile, seuil) in enumerate(zip(percentiles, seuils)):
+        if masse == seuil:
+            return {'position': f'P{centile}'}
+        if masse < seuil:
+            return {'position': f'P{percentiles[rang - 1]}–P{centile}'}
+    return {'position': '> P90'}
+
 
 def libelle_percentile(resultat):
     p = resultat['percentile_numerique']

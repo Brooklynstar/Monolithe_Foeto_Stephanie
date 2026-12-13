@@ -39,6 +39,9 @@ section.off input,section.off select,section.off textarea,section.off button{poi
 .row{display:flex;flex-wrap:wrap;gap:10px}
 .field{flex:1 1 180px;min-width:0}
 .field.wide{flex:1 1 100%}
+.antecedents-grossesse{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;margin-top:12px}
+.antecedents-grossesse :is(input,select){min-width:0;max-width:9rem;block-size:2.5rem}
+.antecedents-grossesse .wide{grid-column:1/-1}
 .echo{margin:0 0 14px;padding:10px;border:1px solid var(--rule);min-width:0}
 .echo legend{color:var(--drape);font-weight:600;padding:0 5px}
 .echo .field.echo-nombre{flex:0 1 125px;display:flex;align-items:center;gap:6px}
@@ -228,7 +231,7 @@ td:first-child{color:var(--ink-soft);white-space:nowrap;padding-right:12px}
 
 var MODULE = "administratif";
 var SCHEMA = "0.3.0";
-var VERSION = "2.3.0";   /* version du document ; à incrémenter à chaque diffusion */
+var VERSION = "2.4.0";   /* version du document ; à incrémenter à chaque diffusion */
 var DB_NAME = "foeto-administratif", DB_VER = 1, db = null;
 
 /* ── Dates partielles ─────────────────────────────────────────────────────────
@@ -420,7 +423,8 @@ var TRAME = [
   ]},
 
   { id:"atcd_obs", titre:"Grossesses précédentes", rep:true, champs:[
-    { k:"fcs", l:"Antécédents FCS", t:"sel", o:[["1","1"],["2","2"],["autre","Autre"]] },
+    { k:"fcs", l:"Antécédent FCS", t:"sel", o:[["1","1"],["2","2"],["autre","Autre"]] },
+    { k:"ivg", l:"Antécédent IVG", t:"num", min:0 },
     { k:"fcs_detail", l:"Antécédents FCS — texte libre", t:"txt", w:true },
     { k:"gestite",        l:"Gestité",               t:"num", min:1, max:25,
       hint:"Grossesses au total, celle-ci comprise." },
@@ -647,15 +651,19 @@ function champsPrenataux(g){
 
 (function batir(){
   var h = "", n = 2;
+  const clesAntecedents = ["fcs", "ivg", "fcs_detail"];
+  const antecedents = TRAME.find(g => g.id === "atcd_obs").champs.filter(c => clesAntecedents.includes(c.k));
   TRAME.forEach(function(g){
     h += '<section id="sec_' + g.id + '" class="off">'
        +   '<h2><span class="n">' + ("0" + n).slice(-2) + '</span>' + esc(g.titre)
        +     '<span class="tally" id="t_' + g.id + '">—</span></h2>'
        + (g.id === "prenatal" ? champsPrenataux(g) : '<div class="row">' +
-           g.champs.filter(c => g.id !== "grossesse" || !CHAMPS_T1_HISTORIQUES.includes(c.k))
+           g.champs.filter(c => (g.id !== "grossesse" || !CHAMPS_T1_HISTORIQUES.includes(c.k)) &&
+                               (g.id !== "atcd_obs" || !clesAntecedents.includes(c.k)))
              .map(c => champHTML(c, "f_")).join("") + '</div>');
     if (g.id === "issue")
-      h += '<div class="hint" id="issueHint" style="margin-top:10px"></div>';
+      h += '<div class="hint" id="issueHint" style="margin-top:10px"></div>'
+         + '<div class="row antecedents-grossesse">' + antecedents.map(c => champHTML(c, "f_")).join("") + '</div>';
     if (g.rep){
       h += '<div class="hint" id="obsHint" style="margin:10px 0 8px"></div>'
          + '<div id="grossesses"></div>'

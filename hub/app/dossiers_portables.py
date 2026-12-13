@@ -9,7 +9,7 @@ TYPE = 'monolithe_dossier'
 
 
 class _HTMLRapport(HTMLParser):
-    tags = set('div section article p br h1 h2 h3 h4 table thead tbody tfoot tr td th strong b em i u span ul ol li pre hr sub sup'.split())
+    tags = set('div section article p br h1 h2 h3 h4 h5 table thead tbody tfoot tr td th strong b em i u span ul ol li pre hr sub sup'.split())
     styles = set('border border-collapse border-bottom padding margin font font-family font-size font-weight font-style text-align text-decoration white-space word-break overflow-wrap width height max-width min-width background background-color color table-layout break-inside page-break-inside break-after page-break-after display vertical-align line-height letter-spacing'.split())
 
     def __init__(self):
@@ -82,6 +82,9 @@ def importer(cx, racine, brut, nom, dry=False):
             or not isinstance(rapports, list) or len(rapports) > 100):
         raise ingest.Refus('Liste de saisies ou de comptes rendus invalide.')
     placenta_actif = paquet.get('placenta_actif')
+    configuration = paquet.get('configuration_placenta')
+    if configuration is not None and configuration not in ingest.CONFIGURATIONS_PLACENTAIRES:
+        raise ingest.Refus('Configuration placentaire inconnue.')
     if placenta_actif is not None and (type_examen != ingest.TYPE_PLACENTA_ISOLE
                                       or placenta_actif not in ingest.FORMULAIRES_PLACENTAIRES):
         raise ingest.Refus('Formulaire placentaire actif inconnu.')
@@ -131,8 +134,9 @@ def importer(cx, racine, brut, nom, dry=False):
             cx.execute('INSERT INTO comptes_rendus(dossier,gabarit,gabarit_version,texte,operateur,format) VALUES (?,?,?,?,?,?)',
                        (numero, g, version, texte, operateur, fmt))
         titre = str(paquet.get('nom') or '')[:500]
-        cx.execute('UPDATE dossiers SET remarques=?, assigne_a=?, macro_refaite=? WHERE numero=?',
-                   (titre or None, str(paquet.get('operateur') or '')[:100] or None, macro_refaite or None, numero))
+        cx.execute('UPDATE dossiers SET remarques=?, assigne_a=?, macro_refaite=?, configuration_placenta=? WHERE numero=?',
+                   (titre or None, str(paquet.get('operateur') or '')[:100] or None, macro_refaite or None,
+                    configuration, numero))
         cible = racine / 'archive' / numero / ('dossier_' + ingest.sha256(brut)[:16] + '.json')
         cible.parent.mkdir(parents=True, exist_ok=True)
         cible.write_bytes(brut)

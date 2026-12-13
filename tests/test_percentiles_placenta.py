@@ -26,6 +26,17 @@ def cas():
 
 
 class PercentilesPlacenta(unittest.TestCase):
+    def test_pinar_masse_totale_et_protocole(self):
+        calcul = pp.position_masse_gemellaire
+        self.assertEqual(calcul('bcba_fusionnes', 28, 401, 'fraiche_paree'), {'position': 'P25'})
+        self.assertEqual(calcul('mcba', 28, 464, 'fraiche_paree'), {'position': 'P25–P75'})
+        self.assertEqual(calcul('mcba', 41, 1200, 'fraiche_paree'), {'position': '> P90'})
+        for configuration, terme, condition in (
+            ('mcma', 28, 'fraiche_paree'), ('mcba', 42, 'fraiche_paree'),
+            ('mcba', 28, 'fixe'),
+        ):
+            self.assertNotIn('position', calcul(configuration, terme, 500, condition))
+
     def test_seuils_publies_sans_loi_normale(self):
         for sa,r in cr_lumi.DONNEES_PLACENTA.items():
             if r['source']!='Redline':

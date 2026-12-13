@@ -999,30 +999,47 @@ var CONFIGURATIONS_PLACENTA = {
   bcba_separes: "BCBA à placentas séparés", bcba_fusionnes: "BCBA à placentas fusionnés",
   mcba: "MCBA", mcma: "MCMA"
 };
-function panneauPlacenta(d, gemellaire){
+var choixGemellaires = new Set();
+var changementPlacenta = new Set();
+var configurationPlacentaEnCours = new Set();
+function configurationPlacenta(d){
+  if (d.configuration_placenta) return d.configuration_placenta;
   var genre = formulePlacenta(d);
-  var saisie = saisieDe(d, genre);
-  var configuration = saisie && saisie.donnees && saisie.donnees.configuration;
-  var bouton = function(action, titre, courant){
-    return '<button class="btn ghost" type="button" data-formulaire-placenta="' + action + '"' +
-      (courant ? ' aria-current="true"' : '') + '>' + esc(titre) + '</button>';
-  };
-  if (!gemellaire) return '<div class="choix-parcours">' +
-    bouton("placenta", "Grossesse singleton", genre === "placenta") +
-    bouton("gemellaire", "Grossesse gémellaire", genre === "placenta_gemellaire") + '</div>';
-  return '<div class="choix-parcours">' + bouton("choix", "Retour au choix de grossesse") +
-    Object.keys(CONFIGURATIONS_PLACENTA).map(function(cle){
-      return bouton(cle, CONFIGURATIONS_PLACENTA[cle], cle === configuration);
-    }).join("") + '</div>';
+  if (genre === "placenta") return "singleton";
+  var configuration = saisieDe(d, genre)?.donnees?.configuration;
+  return Object.hasOwn(CONFIGURATIONS_PLACENTA, configuration) ? configuration : "";
 }
-function cadreDossier(d, module, configuration){
-  var contenu = '<iframe class="cadre-formulaire" title="Examen placentaire" data-dossier="' +
+function choixPlacenta(d){
+  var configuration = configurationPlacenta(d);
+  var changer = changementPlacenta.has(d.numero);
+  var gemellaire = configuration ? configuration !== "singleton" :
+    choixGemellaires.has(d.numero) || formulePlacenta(d) === "placenta_gemellaire";
+  var bouton = function(action, titre, courant, verrouille){
+    return '<button class="btn ghost" type="button" data-formulaire-placenta="' + action + '"' +
+      (courant ? ' aria-current="true"' : '') + (verrouille ? ' disabled' : '') + '>' + esc(titre) + '</button>';
+  };
+  var choix = '<div class="choix-parcours">' +
+    bouton("singleton", "Grossesse singleton", configuration === "singleton", !changer && gemellaire) +
+    bouton("gemellaire", "Grossesse gémellaire", gemellaire, !changer && configuration === "singleton") + '</div>';
+  if (gemellaire || changer) choix += '<div class="choix-parcours" aria-label="Configurations gémellaires">' +
+    Object.keys(CONFIGURATIONS_PLACENTA).map(function(cle){
+      return bouton(cle, CONFIGURATIONS_PLACENTA[cle], cle === configuration, !changer && !!configuration && cle !== configuration);
+    }).join("") + '</div>';
+  return choix + '<div class="choix-parcours">' +
+    bouton("configuration", "Changer de configuration") + '</div>';
+}
+function panneauPlacenta(d){
+  var configuration = configurationPlacenta(d);
+  return '<div id="choixConfigurationPlacenta">' + choixPlacenta(d) + '</div>' +
+    (configuration ? cadreDossier(d, configuration) : "");
+}
+function cadreDossier(d, configuration){
+  var module = configuration === "singleton" ? "placenta" : "placenta_gemellaire";
+  return '<iframe class="cadre-formulaire" title="Examen placentaire" data-dossier="' +
     esc(d.numero) + '" data-onglet="' + esc(ONGLET) +
     '" src="/modules/' + module + "?dossier=" + encodeURIComponent(d.numero) + operateurUrl() +
     '&cadre_dossier=1' + (placentaIsole(d) ? '&parcours=placenta_isole' : '') +
-    (configuration ? '&configuration=' + encodeURIComponent(configuration) : '') + '"></iframe>';
-  return '<div class="choix-parcours"><button class="btn ghost" type="button"' +
-    ' data-formulaire-placenta="' + (configuration ? "gemellaire" : "choix") + '">Changer de formulaire</button></div>' + contenu;
+    '&configuration=' + encodeURIComponent(configuration) + '"></iframe>';
 }
 function actualiserPanneau(contenu){
   var panneau = $("panneau");
@@ -1030,27 +1047,98 @@ function actualiserPanneau(contenu){
   var cadre = panneau.querySelector(".cadre-formulaire");
   if (cadre) cadre.scrollIntoView({block:"nearest"});
 }
-$("panneau").addEventListener("click", function(e){
+function enregistrerConfigurationPlacenta(numero, choix, precedente){
+  return api("/api/dossiers/" + encodeURIComponent(numero) + "/configuration-placenta", {
+    method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({configuration:choix, precedente})
+  });
+}
+$("panneau").addEventListener("click", async function(e){
   var bouton = e.target.closest("[data-formulaire-placenta]");
-  if (!bouton) return;
+  if (!bouton || bouton.disabled) return;
   var d = INDEX.dossiers.find(function(x){ return x.numero === COURANT; });
-  if (!d) return;
+  if (!d || configurationPlacentaEnCours.has(d.numero)) return;
   var choix = bouton.dataset.formulairePlacenta;
-  if (choix === "choix" || choix === "gemellaire") {
-    $("panneau").innerHTML = panneauPlacenta(d, choix === "gemellaire");
-  } else if (choix === "placenta") {
-    actualiserPanneau(cadreDossier(d, "placenta"));
-  } else if (Object.hasOwn(CONFIGURATIONS_PLACENTA, choix)) {
-    actualiserPanneau(cadreDossier(d, "placenta_gemellaire", choix));
+  if (choix === "configuration") {
+    changementPlacenta.add(d.numero);
+    $("choixConfigurationPlacenta").innerHTML = choixPlacenta(d);
+  } else if (!configurationPlacenta(d) || changementPlacenta.has(d.numero)) {
+    var precedente = configurationPlacenta(d);
+    if (choix === "gemellaire") {
+      choixGemellaires.add(d.numero);
+      $("choixConfigurationPlacenta").innerHTML = choixPlacenta(d);
+      return;
+    }
+    if (choix === precedente) {
+      changementPlacenta.delete(d.numero);
+      $("choixConfigurationPlacenta").innerHTML = choixPlacenta(d);
+      return;
+    }
+    configurationPlacentaEnCours.add(d.numero);
+    try {
+      var cadre = formulairePlacentaOuvert();
+      if (precedente && cadre?.contentWindow.enregistrementPlacentaEnCours?.()) {
+        flash("L’enregistrement placentaire est en cours.");
+        return;
+      }
+      if (precedente && !confirm("Changer de configuration pour ce dossier ? Les données compatibles sont reprises. Les autres restent conservées dans la configuration précédente ou dans l’historique.")) return;
+      if (cadre?.contentWindow.placentaModifie?.()) {
+        var sauvegarde = cadre.contentDocument.getElementById("hubSave");
+        if (!await sauvegarde.onclick()) {
+          flash("Enregistrement nécessaire. Vérifier la saisie placentaire avant de changer de configuration.");
+          return;
+        }
+      }
+      var resultat = await enregistrerConfigurationPlacenta(d.numero, choix, precedente);
+      if (precedente && cadre && formulairePlacentaOuvert() === cadre && cadre.contentWindow.placentaModifie?.()) {
+        await enregistrerConfigurationPlacenta(d.numero, precedente, choix);
+        flash("La saisie a été modifiée pendant le changement. Vos modifications restent dans le formulaire ouvert.");
+        await rafraichir();
+        return;
+      }
+      var courant = INDEX.dossiers.find(x => x.numero === d.numero);
+      if (courant) Object.assign(courant, resultat);
+      choixGemellaires.delete(d.numero);
+      changementPlacenta.delete(d.numero);
+      if (courant && COURANT === d.numero && ONGLET === "m_placenta") actualiserPanneau(panneauPlacenta(courant));
+      if (precedente) await rafraichir();
+    } catch (erreur) {
+      flash(erreur.message);
+      await rafraichir();
+    } finally { configurationPlacentaEnCours.delete(d.numero); }
+  }
+});
+
+function formulairePlacentaOuvert(){
+  return $("panneau").querySelector("iframe[data-dossier]");
+}
+function quitterFormulairePlacenta(cadre){
+  if (cadre?.contentWindow.enregistrementPlacentaEnCours?.()) {
+    flash("L’enregistrement placentaire est en cours.");
+    return false;
+  }
+  return !cadre?.contentWindow.placentaModifie?.() ||
+    confirm("Des modifications placentaires sont en cours. Quitter sans les enregistrer ?");
+}
+window.addEventListener("beforeunload", function(e){
+  var cadre = formulairePlacentaOuvert();
+  if (cadre?.contentWindow.placentaModifie?.() || cadre?.contentWindow.enregistrementPlacentaEnCours?.()) {
+    e.preventDefault();
+    e.returnValue = true;
   }
 });
 
 /* ── Le volet de droite ───────────────────────────────────────────────────── */
-function ouvrir(numero, garderOnglet){
+function ouvrir(numero, garderOnglet, quitterConfirme){
   if (!INDEX) return;
   var d = INDEX.dossiers.filter(function(x){ return x.numero === numero; })[0];
   if (!d) return;
   if (COURANT !== numero && !garderOnglet) ONGLET = "dossier";
+  var cadre = formulairePlacentaOuvert();
+  var conserverCadre = cadre && cadre.dataset.dossier === numero && cadre.dataset.onglet === ONGLET;
+  if (!conserverCadre && !quitterConfirme && !quitterFormulairePlacenta(cadre)) {
+    ONGLET = cadre.dataset.onglet;
+    return;
+  }
   COURANT = numero;
   rendreListe();
   $("aucunCas").hidden = true;
@@ -1077,14 +1165,13 @@ function ouvrir(numero, garderOnglet){
     '<button class="btn ghost mini" onclick="supprimerDossier(' + js(numero) + ')">Supprimer</button>');
 
   rendreOnglets(d);
-  var cadre = $("panneau").querySelector("iframe[data-dossier]");
-  if (garderOnglet && cadre && cadre.dataset.dossier === numero && cadre.dataset.onglet === ONGLET) return;
+  if (conserverCadre) return;
   var h = "";
   if (ONGLET === "dossier")         h = panneauDossier(d, slugs);
   else if (ONGLET === "cliches")    h = panneauCliches(d);
   else if (ONGLET === "historique") h = panneauHistorique(d);
   else if (ONGLET === "cr")         h = panneauCr(d);
-  else if (parcoursPlacentaActifs() && ONGLET === "m_placenta") h = panneauPlacenta(d, false);
+  else if (parcoursPlacentaActifs() && ONGLET === "m_placenta") h = panneauPlacenta(d);
   else if (ONGLET === "m_microscopie") h = panneauMicroscopie(d, slugs);
   else {
     var m = ONGLET.slice(2), s = saisieDe(d, m), sl = slugs[m];
@@ -1830,6 +1917,7 @@ if (SERVI){
   $("annulerCreation").onclick = function(){ $("creationDossier").close(); };
   $("formCreation").onsubmit = async function(e){
     e.preventDefault();
+    if (!quitterFormulairePlacenta(formulairePlacentaOuvert())) return;
     var form = this;
     var bouton = form.querySelector('button[type="submit"]');
     var donnees = Object.fromEntries(new FormData(form));
@@ -1842,7 +1930,7 @@ if (SERVI){
       $("creationDossier").close();
       await rafraichir();
       ONGLET = placentaIsole(dossier) ? "m_placenta" : "m_administratif";
-      ouvrir(dossier.numero, true);
+      ouvrir(dossier.numero, true, true);
     } catch (erreur) {
       $("creationErreur").textContent = erreur.message;
       $("creationErreur").hidden = false;

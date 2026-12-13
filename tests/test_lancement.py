@@ -87,7 +87,7 @@ class Lancement(unittest.TestCase):
         self.attendre(proc, "http://127.0.0.1:5005/", log)
         self.assertEqual(trace.read_text(), "http://127.0.0.1:5005/")
         etat = json.loads(self.attendre(proc, "http://127.0.0.1:5005/api/etat", log))
-        self.assertEqual(etat["racine"], str(base))
+        self.assertEqual(Path(etat["racine"]).resolve(), base.resolve())
         autre, trace_autre, _, _ = self.lancer("double lancement", "--ouvrir-navigateur")
         self.assertNotEqual(autre.wait(timeout=15), 0)
         self.assertFalse(trace_autre.exists())

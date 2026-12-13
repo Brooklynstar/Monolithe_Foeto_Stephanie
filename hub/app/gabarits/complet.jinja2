@@ -1,7 +1,8 @@
 {# titre: Compte rendu complet #}
-{# version: 3.7.0 #}
+{# version: 3.11.0 #}
 {# format: html #}
 {% from 'placenta_rubriques.inc' import rubrique_placenta, titre_placenta %}
+{% from 'placenta_gemellaire_word.inc' import rendre_placenta_gemellaire %}
 {%- macro serie_horizontale(serie) -%}
 {% for valeur, renvoi in serie %}{% if not loop.first %}&nbsp; {% endif %}<span style="display:inline-block;white-space:nowrap">{{ valeur }}<sup>{{ renvoi }}</sup></span>{% endfor %}
 {%- endmacro -%}
@@ -26,7 +27,9 @@
 </p>{% endif %}
 {%- endmacro -%}
 {%- macro bloc(section, niveau=2, espacer=true, placenta=false) -%}
-{% if section.paragraphes is defined -%}
+{% if section.presentation_gemellaire %}
+{{ rendre_placenta_gemellaire(section, niveau) }}
+{% elif section.paragraphes is defined -%}
 {{ rubrique_placenta(section, niveau) }}
 {% else %}
 {% if section.titre_placenta_word %}

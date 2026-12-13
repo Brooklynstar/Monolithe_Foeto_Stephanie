@@ -73,7 +73,7 @@ def conditions_et_percentile(conditions, percentile, automatique):
 
 
 def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None, modele_word=True,
-                         bcba_separes=False):
+                         bcba_separes=False, sujet_mesures=None):
     def valeur_mesuree(cle):
         n = nombre(valeurs.get(cle))
         return format(n, '.15g').replace('.', ',') if n is not None and n >= 0 else ''
@@ -128,7 +128,7 @@ def macroscopie_sections(valeurs, position, nombre, *, paree=False, z_brut=None,
     etat_galette = [v.lower() for v in completude if v in ('Complète', 'Déchirée')]
     description = liste(etat_galette + (['de forme ' + liste(formes_saisies)] if formes_saisies else []))
     if elements:
-        sujet = 'La galette placentaire' if formes_saisies or paree else 'Le placenta'
+        sujet = sujet_mesures or ('La galette placentaire' if formes_saisies or paree else 'Le placenta')
         if description:
             sujet = f'La galette placentaire, {description},'
         liaison = ', et ' if paree and len(elements) == 2 else ' et '

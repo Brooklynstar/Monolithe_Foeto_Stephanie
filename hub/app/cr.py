@@ -358,10 +358,15 @@ def _trame(d):
 
 def contexte(cx, numero, refs: biometrie.References, modules_attendus):
     s = saisies_courantes(cx, numero)
-    dossier = cx.execute("SELECT * FROM vue_dossiers WHERE numero=?", (numero,)).fetchone()
+    dossier = cx.execute(ingest.vue_dossiers_placenta() + ' WHERE v.numero=?', (numero,)).fetchone()
     if not dossier:
         raise ValueError(f"dossier {numero} inconnu")
     d = dict(dossier)
+    configuration = d.get('configuration_placenta')
+    if configuration == 'singleton':
+        s.pop('placenta_gemellaire', None)
+    elif configuration:
+        s.pop('placenta', None)
 
     admin = (s.get("administratif") or {}).get("donnees", {})
     clin = (s.get("examen_clinique") or {}).get("donnees", {})
@@ -699,7 +704,8 @@ def environnement(html=False, lumi=False):
                                trim_blocks=not lumi, lstrip_blocks=not lumi,
                                keep_trailing_newline=True, autoescape=html)
     env.filters.update(fr=fr, dtc=dtc, zt=zt, ds3=ds3, valeur=valeur_champ, phrase=phrase)
-    env.globals.update(rempli=rempli, date_variable=date_variable)
+    env.globals.update(rempli=rempli, date_variable=date_variable,
+                       placenta_gemellaire_bloc=cr_complet.placenta_gemellaire_bloc)
     return env
 
 

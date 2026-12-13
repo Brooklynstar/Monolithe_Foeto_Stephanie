@@ -522,7 +522,20 @@ TYPE_FOETOPATHOLOGIQUE = 'foetopathologique'
 TYPE_PLACENTA_ISOLE = 'placenta_isole'
 TYPES_EXAMEN = (TYPE_FOETOPATHOLOGIQUE, TYPE_PLACENTA_ISOLE)
 FORMULAIRES_PLACENTAIRES = ('placenta', 'placenta_gemellaire')
+CONFIGURATIONS_PLACENTAIRES = ('singleton', 'bcba_separes', 'bcba_fusionnes', 'mcba', 'mcma')
 MODULES_PLACENTA_ISOLE = ('administratif', 'macro_placenta', *FORMULAIRES_PLACENTAIRES)
+
+
+def configuration_placentaire(module, doc):
+    if module == 'placenta':
+        return 'singleton'
+    if module == 'placenta_gemellaire' and doc.get('configuration') in CONFIGURATIONS_PLACENTAIRES[1:]:
+        return doc['configuration']
+    return None
+
+
+def vue_dossiers_placenta():
+    return 'SELECT v.*, d.configuration_placenta FROM vue_dossiers v JOIN dossiers d USING (numero)'
 
 
 ENVELOPPE = {"schema_version", "module", "module_version", "dossier", "operateur",
@@ -902,8 +915,12 @@ def ingerer(cx, racine: Path, brut: bytes, nom: str, provenance="telephone", dry
     # L'empreinte dans le nom : deux versions reprises dans la même seconde
     # (enregistrer deux fois de suite depuis un module) ne s'écrasent pas.
     cx.execute("INSERT OR IGNORE INTO dossiers (numero, type_examen) VALUES (?, ?)", (dossier, type_examen))
-    if cx.execute("SELECT type_examen FROM dossiers WHERE numero=?", (dossier,)).fetchone()[0] != type_examen:
+    type_actuel, configuration = cx.execute(
+        'SELECT type_examen, configuration_placenta FROM dossiers WHERE numero=?', (dossier,)).fetchone()
+    if type_actuel != type_examen:
         raise Refus('Le dossier a été créé entre-temps dans un autre parcours.')
+    if configuration and module in FORMULAIRES_PLACENTAIRES and configuration != configuration_placentaire(module, d):
+        raise Refus('La configuration placentaire de la saisie diffère de celle du dossier.')
     # Le téléphone exporte parfois deux fois (« x.json », « x (1).json »), et les
     # fichiers n'arrivent pas dans l'ordre : c'est la date d'export qui décide. Le
     # poste, lui, enregistre en direct — une horloge en retard ne doit pas l'écarter.
@@ -961,10 +978,15 @@ def rendre_courante(cx, sid):
     if not r:
         raise Refus("saisie inconnue")
     if not r["courant"]:
+        d = json.loads(r["donnees_json"] or "{}")
+        if r["module"] in FORMULAIRES_PLACENTAIRES:
+            configuration = cx.execute(
+                'SELECT configuration_placenta FROM dossiers WHERE numero=?', (r['dossier'],)).fetchone()[0]
+            if configuration and configuration != configuration_placentaire(r["module"], d):
+                raise Refus("Changer d’abord la configuration placentaire pour rétablir cette saisie.")
         cx.execute("UPDATE saisies SET courant=0 WHERE dossier=? AND module=?",
                    (r["dossier"], r["module"]))
         cx.execute("UPDATE saisies SET courant=1 WHERE id=?", (sid,))
-        d = json.loads(r["donnees_json"] or "{}")
         if d and (r["module"], r["schema_version"]) in ADAPTATEURS:
             indexer(cx, sid, r["dossier"], r["module"], r["schema_version"], d)
         majuscule_statut(cx, r["dossier"])
@@ -1149,7 +1171,7 @@ def construire_index(cx):
     décide de ce qu'on montre.
     """
     dossiers = []
-    for d in cx.execute("SELECT * FROM vue_dossiers ORDER BY numero DESC"):
+    for d in cx.execute(vue_dossiers_placenta() + ' ORDER BY v.numero DESC'):
         num_ = d["numero"]
         # Le document de chaque module voyage avec l'index : c'est lui que la
         # page affiche dans ses onglets, et le vouloir hors ligne aussi bien

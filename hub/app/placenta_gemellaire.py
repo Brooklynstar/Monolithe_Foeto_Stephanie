@@ -3,11 +3,12 @@
 import placenta_immunohistochimie
 import placenta_liaison
 import placenta_redaction as redaction
+import percentiles_placenta
 from ingest import TYPE_PLACENTA_ISOLE
 
 CONFIGURATIONS = {
     'bcba_separes': 'Grossesse gémellaire bichoriale biamniotique à placentas séparés.',
-    'bcba_fusionnes': 'Placenta gémellaire bichorial biamniotique à placentas fusionnés.',
+    'bcba_fusionnes': 'Grossesse gémellaire bicoriale biamniotique à placenta fusionné.',
     'mcba': 'Grossesse gémellaire monochoriale biamniotique.',
     'mcma': 'Grossesse gémellaire monochoriale monoamniotique.',
 }
@@ -24,18 +25,68 @@ def mesurer(doc, cle, maximum=None):
     return format(valeur, '.15g').replace('.', ',')
 
 
-def mesures_ensemble(ensemble):
-    poids, longueur, largeur, epaisseur = (
-        mesurer(ensemble, cle) for cle in ('poids', 'longueur', 'largeur', 'epaisseur')
-    )
-    elements = []
-    if poids:
-        elements.append(f'pèse {poids} g')
-    dimensions = [f'{v} cm {suffixe}' for v, suffixe in
-                  ((longueur, 'de longueur'), (largeur, 'de largeur'), (epaisseur, 'd’épaisseur')) if v]
-    if dimensions:
-        elements.append('mesure ' + redaction.liste(dimensions))
-    return [redaction.phrase('L’ensemble placentaire ' + redaction.liste(elements))] if elements else []
+METHODE_MICROSCOPIQUE = (
+    'Méthode d’analyse : coloration des coupes suivant la technique HES. '
+    'Coupes réalisées à partir de prélèvements fixés au formol tamponné à 10 %, '
+    'déshydratés puis inclus en paraffine.'
+)
+TROPHICITE = ('Masse placentaire hypotrophique', 'Masse placentaire eutrophique',
+              'Masse placentaire hypertrophique')
+MEMBRANES_INTERAMNIOTIQUES = {
+    'bcba_fusionnes': 'Deux amnios, avec interposition de chorion (grossesse bicoriale biamniotique).',
+    'mcba': 'Deux amnios, sans interposition de chorion (grossesse monochoriale biamniotique).',
+    'mcma': 'Absence de membrane interamniotique.',
+}
+
+
+def texte_libre(valeur):
+    return valeur.strip() if isinstance(valeur, str) else ''
+
+
+def macro_par_rubrique(macro):
+    return dict(redaction.macroscopie_sections(macro, '', placenta_liaison.nombre,
+                                              modele_word=False, bcba_separes=True))
+
+
+def macroscopie_commune(saisie, configuration, clinique):
+    masse = bloc(saisie, 'masse_commune')
+    macro = dict(bloc(masse, 'macroscopie'))
+    ancien = bloc(saisie, 'ensemble')
+    for cle, historique in (('macro_01', 'poids'), ('macro_03', 'longueur'),
+                            ('macro_04', 'largeur'), ('macro_05', 'epaisseur')):
+        if historique in ancien:
+            macro.setdefault(cle, ancien[historique])
+    groupes_masse = macro_par_rubrique(macro)
+    galette = groupes_masse.get('Galette placentaire', [])
+    if reception := texte_libre(macro.get('reception')):
+        galette.append(redaction.phrase('Conditions de réception : ' + reception))
+    conditions = masse.get('conditions_masse')
+    galette.extend(redaction.conditions_et_percentile(conditions, None, False))
+    terme, _ = placenta_liaison.terme_clinique(clinique)
+    pinar = percentiles_placenta.position_masse_gemellaire(
+        configuration, terme, placenta_liaison.nombre(macro.get('macro_01')), conditions)
+    if position := pinar.get('position'):
+        galette.append(f'Position du poids placentaire total selon Pinar (1996) : {position}.')
+    territoires = [bloc(bloc(saisie, f'placenta_{n}'), 'macroscopie') for n in (1, 2)]
+    groupes_territoires = [macro_par_rubrique(territoire) for territoire in territoires]
+    groupes = [('Masse placentaire commune', galette)]
+    for numero, territoire in enumerate(territoires, 1):
+        mesures = {cle: territoire.get(cle) for cle in ('macro_01', 'macro_03', 'macro_04', 'macro_05')}
+        lignes = dict(redaction.macroscopie_sections(
+            mesures, '', placenta_liaison.nombre, modele_word=False,
+            sujet_mesures=f'Le territoire du jumeau {numero}')).get('Galette placentaire', [])
+        if pourcentage := mesurer(territoire, 'pourcentage', maximum=100):
+            lignes.append(f'Ce territoire représente {pourcentage} % de la galette placentaire.')
+        groupes.append((f'Territoire jumeau {numero}', lignes))
+    groupes.append(('Membranes', groupes_masse.get('Membranes', [])))
+    groupes.extend((f'Cordon J{n}', rubriques.get('Cordon', [])) for n, rubriques in enumerate(groupes_territoires, 1))
+    if distance := mesurer(ancien, 'distance'):
+        groupes.append(('', [f'Les deux insertions des cordons sont distantes de {distance} cm.']))
+    groupes.extend((titre, groupes_masse.get(titre, [])) for titre in ('Plaque choriale', 'Plaque basale'))
+    for numero, rubriques in enumerate(groupes_territoires, 1):
+        lignes = [ligne for titre in ('Tranches de section', 'NIDF', 'Remarques') for ligne in rubriques.get(titre, ())]
+        groupes.append((f'Tranches de section en regard de J{numero}', lignes))
+    return [(titre, lignes) for titre, lignes in groupes if lignes]
 
 
 def fusion_clinique(doc, administratif):
@@ -60,72 +111,71 @@ def compte_rendu(doc, administratif=None):
         termes.discard(None)
         if len(termes) == 1:
             clinique['issue']['terme_sa'] = termes.pop()
-    resultat = {'configuration': configuration, 'ensemble': [], 'placentas': [], 'conclusion': [],
-                'clinique': clinique, 'renseignements_cliniques':
-                    placenta_liaison.renseignements_cliniques(
-                        clinique, gemellaire=True, bcba_separes=True,
-                        placenta_isole=doc.get('type_examen') == TYPE_PLACENTA_ISOLE)}
-    monochorial = configuration in ('mcba', 'mcma')
-    fusionnes = configuration == 'bcba_fusionnes'
+    resultat = {'configuration': configuration, 'placentas': [], 'clinique': clinique,
+                'renseignements_cliniques': placenta_liaison.renseignements_cliniques(
+                    clinique, gemellaire=True, bcba_separes=True,
+                    placenta_isole=doc.get('type_examen') == TYPE_PLACENTA_ISOLE)}
+    placentas = [bloc(saisie, cle) for cle in ('placenta_1', 'placenta_2')]
     commune = bloc(saisie, 'macroscopie_commune')
-    total_documente = False
-    if separes or fusionnes:
-        if 'releve_inclusion_blocs' in commune:
-            nombre_blocs = placenta_liaison.nombre(commune['releve_inclusion_blocs'])
-        else:
-            anciens = [
-                placenta_liaison.nombre(
-                    bloc(bloc(saisie, f'placenta_{numero}'), 'macroscopie').get('releve_inclusion_blocs')
-                )
-                for numero in (1, 2)
-            ]
-            nombre_blocs = sum(anciens) if all(v is not None and v > 0 and v.is_integer() for v in anciens) else None
-        if nombre_blocs is not None and nombre_blocs > 0 and nombre_blocs.is_integer():
-            total_documente = True
-            unite = 'bloc' if nombre_blocs == 1 else 'blocs'
-            resultat['echantillonnage'] = f'Nombre total de blocs : {int(nombre_blocs)} {unite}.'
-    if fusionnes:
-        ensemble = bloc(saisie, 'ensemble')
-        resultat['ensemble'] = mesures_ensemble(ensemble)
-        distance = mesurer(ensemble, 'distance')
-        if distance:
-            resultat['distance'] = f'Les deux insertions des cordons sont distantes de {distance} cm.'
-    rapport_entites = []
-    if monochorial:
-        masse = bloc(saisie, 'masse_commune')
-        rapport_entites.append(('Masse placentaire commune', masse))
-        for numero in (1, 2):
-            cordon = bloc(saisie, f'placenta_{numero}')
-            # Les données historiques restent en archive. Seuls les champs de
-            # cordon sont attribuables à ces deux entités dans le modèle commun.
-            macro_cordon = {k: v for k, v in bloc(cordon, 'macroscopie').items()
-                            if k in ('macro_07', 'macro_08') or k.startswith(('releve_cordon_', 'reperage_cordon'))
-                            or k == 'releve_remarques_cordon'}
-            micro_cordon = {k: v for k, v in bloc(cordon, 'microscopie').items() if k == 'micro_03'}
-            rapport_entites.append((f'Cordon du jumeau {numero}', {'macroscopie': macro_cordon,
-                                                                  'microscopie': micro_cordon}))
+    masse_historique = bloc(saisie, 'masse_commune')
+    if 'releve_inclusion_blocs' in commune:
+        nombre_blocs = placenta_liaison.nombre(commune['releve_inclusion_blocs'])
+    elif 'releve_inclusion_blocs' in bloc(masse_historique, 'macroscopie'):
+        nombre_blocs = placenta_liaison.nombre(masse_historique['macroscopie']['releve_inclusion_blocs'])
     else:
-        rapport_entites = [('', bloc(saisie, cle)) for cle in ('placenta_1', 'placenta_2')]
+        anciens = [placenta_liaison.nombre(bloc(p, 'macroscopie').get('releve_inclusion_blocs')) for p in placentas]
+        nombre_blocs = sum(anciens) if all(v is not None and v > 0 and v.is_integer() for v in anciens) else None
+    if nombre_blocs is not None and nombre_blocs > 0 and nombre_blocs.is_integer():
+        unite = 'bloc' if nombre_blocs == 1 else 'blocs'
+        if separes:
+            resultat['echantillonnage'] = f'Nombre total de blocs : {int(nombre_blocs)} {unite}.'
+        else:
+            resultat['echantillonnage'] = (f'Le prélèvement a été échantillonné en '
+                                           f'{int(nombre_blocs)} {unite} après fixation.')
+    if not separes:
+        resultat['macroscopie_commune'] = macroscopie_commune(saisie, configuration, clinique)
+        resultat['methode_microscopique'] = METHODE_MICROSCOPIQUE
+        resultat['membrane_interamniotique'] = texte_libre(saisie.get('membrane_interamniotique'))
+        if ('membrane_interamniotique' not in saisie and configuration == 'bcba_fusionnes'
+                and any(bloc(p, 'microscopie').get('membrane_bichoriale') is True for p in placentas)):
+            resultat['membrane_interamniotique'] = 'La membrane est de type bichorial.'
 
-    for titre, placenta in rapport_entites:
-        valeurs_macro = bloc(placenta, 'macroscopie')
+    for numero, placenta in enumerate(placentas, 1):
         valeurs_micro = bloc(placenta, 'microscopie')
-        if total_documente and 'releve_inclusion_blocs' in valeurs_macro:
-            valeurs_macro = {k: v for k, v in valeurs_macro.items() if k != 'releve_inclusion_blocs'}
-        conditions = placenta.get('conditions_masse')
-        macro = redaction.macroscopie(valeurs_macro, '', placenta_liaison.nombre, bcba_separes=True)
-        macro.extend(redaction.conditions_et_percentile(
-            conditions, valeurs_macro.get('macro_02'), placenta.get('percentile_automatique')))
-        if fusionnes and (pourcentage := mesurer(valeurs_macro, 'pourcentage', maximum=100)):
-            macro.append(f'Ce placenta représente {pourcentage} % de la galette placentaire.')
+        macro = []
+        if separes:
+            valeurs_macro = bloc(placenta, 'macroscopie')
+            if resultat.get('echantillonnage'):
+                valeurs_macro = {k: v for k, v in valeurs_macro.items() if k != 'releve_inclusion_blocs'}
+            macro = redaction.macroscopie(valeurs_macro, '', placenta_liaison.nombre, bcba_separes=True)
+            macro.extend(redaction.conditions_et_percentile(placenta.get('conditions_masse'),
+                         valeurs_macro.get('macro_02'), placenta.get('percentile_automatique')))
         micro = redaction.microscopie(valeurs_micro, placenta_liaison.OPTIONS, placenta_liaison.nombre)
-        if fusionnes and valeurs_micro.get('membrane_bichoriale') is True:
-            micro.insert(0, 'La membrane est de type bichorial.')
-        rapport = {'titre': titre, 'macroscopie': macro, 'microscopie': micro,
-                   'immunohistochimie': placenta_immunohistochimie.compte_rendu(valeurs_micro.get('immunohistochimie'))}
-        resultat['placentas'].append(rapport)
+        resultat['placentas'].append({
+            'titre': f'Jumeau {numero}', 'macroscopie': macro, 'microscopie': micro,
+            'immunohistochimie': placenta_immunohistochimie.compte_rendu(valeurs_micro.get('immunohistochimie')),
+        })
+    if not separes:
+        valeurs_micro = bloc(masse_historique, 'microscopie')
+        if valeurs_micro:
+            resultat['placentas'].append({
+                'titre': 'Masse commune — microscopie antérieure', 'macroscopie': [],
+                'microscopie': redaction.microscopie(valeurs_micro, placenta_liaison.OPTIONS, placenta_liaison.nombre),
+                'immunohistochimie': placenta_immunohistochimie.compte_rendu(valeurs_micro.get('immunohistochimie')),
+            })
     resultat['conclusion'] = [CONFIGURATIONS[configuration]]
-    if not monochorial:
-        resultat['conclusion'].extend(redaction.conclusion_structuree(
-            bloc(saisie, 'conclusion'), placenta_liaison.OPTIONS['conclusion_01']))
+    conclusions = bloc(saisie, 'conclusions')
+    if not separes and conclusions.get('masse') in TROPHICITE:
+        resultat['conclusion'].append(redaction.phrase(conclusions['masse']))
+    options = placenta_liaison.OPTIONS['conclusion_01']
+    resultat['conclusions'] = []
+    for numero in (1, 2):
+        champs = bloc(conclusions, f'j{numero}')
+        lignes = redaction.conclusion_structuree(champs, options)
+        if (autre := champs.get('autre')) and isinstance(autre, str) and autre.strip():
+            lignes.append(f'Autre : {autre.strip()}')
+        if lignes:
+            resultat['conclusions'].append((f'Conclusion jumeau {numero}', lignes))
+    if (globale := conclusions.get('globale')) and isinstance(globale, str) and globale.strip():
+        resultat['conclusions'].append(('Conclusion globale', [globale.strip()]))
     return resultat

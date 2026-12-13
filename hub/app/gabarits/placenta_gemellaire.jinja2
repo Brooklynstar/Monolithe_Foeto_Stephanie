@@ -1,9 +1,9 @@
 {# titre: Placenta gémellaire #}
-{# version: 1.2.0 #}
+{# version: 1.6.0 #}
 {# format: html #}
+{% from 'placenta_gemellaire_word.inc' import rendre_placenta_gemellaire %}
 {% if placenta_gemellaire %}
-{% set placenta_gemellaire_html = true %}
-{% include 'placenta_gemellaire_section.inc' %}
+{{ rendre_placenta_gemellaire(placenta_gemellaire_bloc(placenta_gemellaire, avec_clinique=true)) }}
 {% else %}
 PLACENTA GÉMELLAIRE
 Aucune saisie de placenta gémellaire pour ce dossier.

@@ -46,6 +46,11 @@
     .grossesse-actuelle .grille-grossesse > .field > :is(input, select) { block-size:2.5rem }
     .grossesse-actuelle .grille-grossesse .compact input { max-width:9rem }
     .grossesse-actuelle :is(.antecedents-grossesse, .autre-grossesse) { margin-block-start:5px }
+    .conclusion-jumeau { flex:1 1 100%; min-width:0 }
+    .conclusion-jumeau > h3 { flex-basis:100% }
+    #conclusion .conclusion-globale { flex:1 1 100%; min-width:0; margin:1.5rem 0 0;
+      padding:10px; border:1px solid var(--rule); border-radius:var(--rayon, 3px) }
+    .conclusion-globale > legend { padding-inline:5px }
     #macroscopie label.mesure-macro-compacte {
       display:inline-flex; align-items:center; gap:8px; flex:0 0 auto; min-width:0;
     }
@@ -96,7 +101,6 @@
     .etat { min-height:1.5em }
     nav { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px }
     nav .btn { padding:6px 10px; border:1px solid var(--rule); color:var(--ink); text-decoration:none }
-    #sections[inert] { opacity:.42 }
     #identite #etat { display:block; min-height:1.5em }
     @media (max-width:600px) { .field { min-width:0 } }
   </style>
@@ -154,7 +158,7 @@
 "use strict";
 var MODULE = "placenta_gemellaire";
 var SCHEMA = "0.1.0";
-var VERSION = "1.0.0";
+var VERSION = "1.3.0";
 var HUB_REPRISE_AUTO = false;
 const el = (id) => document.getElementById(id);
 const mode = el("configuration");
@@ -164,7 +168,7 @@ const singleton = location.pathname.endsWith("/modules/placenta");
 const dossierIntegre = params.get("cadre_dossier") === "1";
 const placentaIsole = dossierIntegre && params.get("parcours") === "placenta_isole";
 const examenComplet = dossierIntegre && !placentaIsole;
-const titresPlacentaIsole = {
+const titresConfiguration = {
   singleton: "Placenta singleton",
   bcba_separes: "BCBA / Placentas séparés",
   bcba_fusionnes: "BCBA / Placentas fusionnés",
@@ -173,7 +177,7 @@ const titresPlacentaIsole = {
 };
 if (singleton) {
   MODULE = "placenta";
-  VERSION = "1.7.1";
+  VERSION = "1.7.2";
   const option = document.createElement("option");
   option.value = "singleton";
   option.textContent = "Grossesse singleton";
@@ -186,6 +190,7 @@ if (examenComplet) {
   document.querySelector('nav a[href="#identite"]').textContent = "Dossier";
   document.getElementById("renseignementsCliniques").hidden = true;
 }
+if (dossierIntegre) mode.closest(".field").remove();
 const configurationDemandee = singleton ? "singleton" : [...mode.options].some(option => option.value === params.get("configuration"))
   ? params.get("configuration") : "";
 const etat = el("etat");
@@ -195,11 +200,12 @@ let trame;
 let configurations = {};
 let singletonLu = {};
 let liaisonSingleton = null;
-let calculSingleton;
+let actualiserCentile;
 let administratifClinique = null;
 let renseignementsCliniques = {};
 let numeroCharge = "";
 let lecture = 0;
+let dernierEtatPlacenta = "";
 let chargementStyles;
 let fermerCalendrierClinique;
 const REFERENCE_GEMELLAIRE = "Redline RW, Boyd TK, Roberts DJ (dir.). Placental and Gestational Pathology. Annexe 5 : Mean Weights and Percentiles for Twin Placentas. DOI : 10.1017/9781316848616.041.";
@@ -226,7 +232,7 @@ function actualiserTerme() {
   document.querySelectorAll("output.terme-placenta").forEach(sortie => {
     sortie.value = renseigne(sa) ? sa + " SA" + (renseigne(jours) ? " + " + jours + " j" : "") : "—";
   });
-  calculSingleton?.();
+  actualiserCentile?.();
 }
 function reprendreTermeHistorique() {
   const issue = renseignementsCliniques.issue ??= {};
@@ -255,9 +261,12 @@ async function chargerStylesSingleton() {
 
 // Les libellés et les options cliniques viennent de la trame Placenta du Hub.
 async function chargerTrame() {
-  const r = await fetch("/api/trame-placenta-gemellaire");
+  const r = await fetch("/api/trame-placenta-gemellaire?mise_en_page=gemellaire");
   if (!r.ok) throw new Error("Lecture de la trame impossible");
-  return await r.json();
+  const definition = await r.json();
+  if (!Array.isArray(definition?.sections))
+    throw new Error("Le serveur utilise une ancienne trame placentaire. Relancer Monolithe.");
+  return definition;
 }
 
 function element(balise, texte = "") {
@@ -476,13 +485,6 @@ function champSingleton(parent, definition, donnees, prefixe) {
   return groupe;
 }
 
-const ensemble = [
-  ["poids", "Poids de l’ensemble placentaire (g)"],
-  ["longueur", "Longueur de l’ensemble placentaire (cm)"],
-  ["largeur", "Largeur de l’ensemble placentaire (cm)"],
-  ["epaisseur", "Épaisseur de l’ensemble placentaire (cm)"],
-];
-
 function champsSingleton(section, donnees, prefixe, exclus = []) {
   const temporaire = element("div");
   const champs = {};
@@ -532,7 +534,7 @@ function grouperMicro(parent, titre, details) {
   rubrique.append(titre, retrait);
 }
 
-function afficherCalculPlacentaire(prefixe, placenta, poids, percentile) {
+function afficherCalculPlacentaire(prefixe, placenta, poids, percentile, masseCommune) {
   const calcul = element("div");
   calcul.className = "calcul";
   calcul.innerHTML = `<div class="row"><div class="field"><label for="${prefixe}_terme_sa">Terme gestationnel</label>
@@ -556,7 +558,7 @@ function afficherCalculPlacentaire(prefixe, placenta, poids, percentile) {
   if (singleton && window.PlacentaPercentiles) {
     reference.textContent = liaisonSingleton?.reference_poids ? "Référence bibliographique — " + liaisonSingleton.reference_poids : "Redline";
     const nombre = valeur => renseigne(valeur) ? Number(valeur) : null;
-    calculSingleton = () => {
+    actualiserCentile = () => {
       const sa = termeDossier("terme_sa");
       const resultat = PlacentaPercentiles.calculer(nombre(sa), nombre(poids.value), conditions.value);
       const libelle = PlacentaPercentiles.libellePercentile(resultat);
@@ -570,13 +572,13 @@ function afficherCalculPlacentaire(prefixe, placenta, poids, percentile) {
       cellules[3].textContent = libelle || "—";
       note.textContent = resultat.motif || "Percentile estimé par interpolation entre les seuils publiés.";
     };
-    poids.addEventListener("input", calculSingleton);
-    conditions.addEventListener("change", calculSingleton);
-    percentile.addEventListener("input", () => { placenta.percentile_automatique = false; calculSingleton(); });
+    poids.addEventListener("input", actualiserCentile);
+    conditions.addEventListener("change", actualiserCentile);
+    percentile.addEventListener("input", () => { placenta.percentile_automatique = false; actualiserCentile(); });
     const reprendre = element("button", "Utiliser le calcul dans le champ Percentile placenta");
     reprendre.type = "button";
     reprendre.className = "mini";
-    reprendre.onclick = () => { placenta.percentile_automatique = true; calculSingleton(); };
+    reprendre.onclick = () => { placenta.percentile_automatique = true; actualiserCentile(); };
     calcul.append(reprendre);
     const divergences = liaisonSingleton?.divergences ?? [];
     for (const divergence of divergences) {
@@ -601,7 +603,34 @@ function afficherCalculPlacentaire(prefixe, placenta, poids, percentile) {
       label.prepend(accord);
       calcul.append(label);
     }
-    calculSingleton();
+    actualiserCentile();
+    calcul.append(note, reference);
+    return calcul;
+  }
+  if (masseCommune) {
+    const configuration = mode.value;
+    reference.textContent = "Référence bibliographique — Pinar et al., 1996, tableau 2";
+    cellules[1].textContent = "Pinar 1996";
+    let requete = 0;
+    actualiserCentile = async () => {
+      const courante = ++requete;
+      cellules[0].textContent = poids.value ? poids.value + " g" : "—";
+      cellules[3].textContent = "—";
+      const parametres = new URLSearchParams({configuration, terme: termeDossier("terme_sa") ?? "",
+        masse: poids.value, conditions: conditions.value});
+      try {
+        const reponse = await fetch("/api/percentile-masse-placentaire-gemellaire?" + parametres);
+        if (!reponse.ok) throw new Error();
+        const resultat = await reponse.json();
+        if (courante !== requete) return;
+        cellules[3].textContent = resultat.position || "—";
+        note.textContent = resultat.motif || "Position entre les seuils publiés, sans extrapolation.";
+      } catch {
+        if (courante === requete) note.textContent = "Comparaison à la référence indisponible.";
+      }
+    };
+    poids.addEventListener("input", actualiserCentile);
+    conditions.addEventListener("change", actualiserCentile);
     calcul.append(note, reference);
     return calcul;
   }
@@ -897,12 +926,11 @@ function rendreRenseignementsCliniques() {
     });
   };
   if (placentaIsole) afficherEnfants();
-  nouvelleLigne(placentaIsole ? "grille-grossesse antecedents-grossesse" : "");
-  if (placentaIsole) compact(champ(antecedents, antecedentsLocal, "fcf", "clin_atcd_obs_fcf", "Antécédents FCF", "number"), 0);
+  nouvelleLigne("grille-grossesse antecedents-grossesse");
   const fcsAdmin = /^\d+$/.test(antecedents.fcs) ? antecedents : {};
-  const fcs = champ(fcsAdmin, antecedentsLocal, "fcs", "clin_atcd_obs_fcs", placentaIsole ? "Antécédents FCS" : "ATCD FCS", "number");
+  const fcs = champ(fcsAdmin, antecedentsLocal, "fcs", "clin_atcd_obs_fcs", "Antécédent FCS", "number");
   compact(fcs, 0);
-  compact(champ(antecedents, antecedentsLocal, "ivg", "clin_atcd_obs_ivg", placentaIsole ? "Antécédents IVG" : "ATCD IVG", "number"), 0);
+  compact(champ(antecedents, antecedentsLocal, "ivg", "clin_atcd_obs_ivg", "Antécédent IVG", "number"), 0);
 
   nouvelleLigne(placentaIsole ? "autre-grossesse" : "");
   champ(antecedents, antecedentsLocal, "autre", "clin_atcd_obs_autre", "Autre", "textarea");
@@ -1031,35 +1059,37 @@ function mesureMacroCompacte(groupe, libelle, unite) {
   return etiquette;
 }
 
-function afficherMacroscopie(parent, section, placenta, numero, {titre, cordonSeul = false, sansCordon = false}) {
+function afficherMacroscopie(parent, section, placenta, numero, {titre}) {
   const prefixe = "p" + numero;
   const macroscopie = placenta.macroscopie ??= {};
-  const champs = champsSingleton(section, macroscopie, prefixe, [
-    "releve_inclusion_blocs", "releve_nidf", "releve_nidf_pct", "releve_commentaires_macro",
-  ]);
-  const jumeau = element("div");
-  jumeau.className = "bloc-macro";
-  const titreBloc = element("h3", titre);
-  titreBloc.className = "sousTitre";
-  const ligne = element("div");
-  ligne.className = "row";
-  jumeau.append(titreBloc, ligne);
-  parent.append(jumeau);
+  const champs = champsSingleton(section, macroscopie, prefixe);
+  const ligne = rubriqueSingleton(parent, titre);
+  afficherGalette(ligne, champs, placenta, prefixe, "Galette placentaire");
+  afficherMembranes(ligne, champs, macroscopie, prefixe);
+  afficherCordon(ligne, champs, macroscopie, prefixe);
+  afficherPlaques(ligne, champs);
+  afficherTranches(ligne, champs, macroscopie, prefixe, "Tranches de section");
+}
 
-  if (cordonSeul) {
-    afficherCordon(ligne, champs, macroscopie, prefixe);
-    return ligne;
-  }
-  const galette = rubriqueSingleton(ligne, "Galette placentaire");
-  placerChamps(galette, champs, {macro_01: "Poids du placenta en g", macro_02: "Percentile placenta"});
-  galette.append(afficherCalculPlacentaire(prefixe, placenta, champs.macro_01.querySelector("input"), champs.macro_02.querySelector("input")));
+function placerDimensions(ligne, champs) {
   const dimensions = element("div");
   dimensions.className = "dimensions-placenta ligne-macro";
   placerChamps(dimensions, champs, {
     macro_03: "Longueur (cm)", macro_04: "Largeur (cm)", macro_05: "Épaisseur (cm)",
   });
-  galette.append(dimensions);
+  ligne.append(dimensions);
+}
+
+function afficherGalette(ligne, champs, placenta, prefixe, titre, masseCommune = false) {
+  const galette = titre ? rubriqueSingleton(ligne, titre) : ligne;
+  placerChamps(galette, champs, masseCommune ? {macro_01: "Poids du placenta en g"} :
+    {macro_01: "Poids du placenta en g", macro_02: "Percentile placenta"});
+  galette.append(afficherCalculPlacentaire(prefixe, placenta, champs.macro_01.querySelector("input"), champs.macro_02.querySelector("input"), masseCommune));
+  placerDimensions(galette, champs);
   placerChamps(galette, champs, {macro_06: "Forme", releve_completude: "Complétude de la galette"});
+}
+
+function afficherMembranes(ligne, champs, macroscopie, prefixe) {
   placerChamps(rubriqueSingleton(ligne, "Membranes"), champs, {
     releve_membranes_insertion: "Insertion",
     releve_membranes_aspect: "Aspect",
@@ -1081,8 +1111,9 @@ function afficherMacroscopie(parent, section, placenta, numero, {titre, cordonSe
   afficherPct();
   ajouterAutreMacro(champs.releve_membranes_aspect, macroscopie, prefixe, "releve_membranes_aspect_autre");
 
-  if (!sansCordon) afficherCordon(ligne, champs, macroscopie, prefixe);
+}
 
+function afficherPlaques(ligne, champs) {
   placerChamps(rubriqueSingleton(ligne, "Plaque choriale"), champs, {
     macro_09: "Aspect", releve_remarques_choriale: "Autre",
   });
@@ -1090,7 +1121,10 @@ function afficherMacroscopie(parent, section, placenta, numero, {titre, cordonSe
     releve_etat_basale: "Aspect", releve_remarques_basale: "Autre",
   });
 
-  const tranches = rubriqueSingleton(ligne, "Tranches de section");
+}
+
+function afficherTranches(ligne, champs, macroscopie, prefixe, titre) {
+  const tranches = rubriqueSingleton(ligne, titre);
   tranches.parentElement.className = "tranches-placenta";
   [
     ["Infarctus", {macro_10: "Nombre", macro_11: "Galette (%)", macro_12: "Taille min. (cm)", macro_13: "Taille max. (cm)"}],
@@ -1120,11 +1154,10 @@ function afficherMacroscopie(parent, section, placenta, numero, {titre, cordonSe
   remarque.querySelector("legend").remove();
   remarque.querySelector("input").setAttribute("aria-labelledby", titreRemarque.id);
   tranches.append(titreRemarque, remarque);
-  return ligne;
 }
 
-function afficherCordon(ligne, champs, macroscopie, prefixe) {
-  const cordon = rubriqueSingleton(ligne, "Cordon");
+function afficherCordon(ligne, champs, macroscopie, prefixe, titre = "Cordon") {
+  const cordon = rubriqueSingleton(ligne, titre);
   placerChamps(cordon, champs, {
     macro_07: "Insertion", releve_cordon_longueur: "Longueur (cm)",
     macro_08: "Vaisseaux",
@@ -1144,7 +1177,7 @@ function afficherCordon(ligne, champs, macroscopie, prefixe) {
 
 }
 
-function afficherMicroscopie(parent, section, placenta, numero, {titre, cordonSeul = false, sansCordon = false, membraneBichoriale = false}) {
+function afficherMicroscopie(parent, section, placenta, numero, {titre}) {
   const prefixe = "p" + numero;
   const microscopie = placenta.microscopie ??= {};
   const champs = champsSingleton(section, microscopie, prefixe);
@@ -1165,24 +1198,9 @@ function afficherMicroscopie(parent, section, placenta, numero, {titre, cordonSe
     ligne.append(bloc);
     return bloc;
   };
-  if (cordonSeul) {
-    rubrique({micro_03: "Cordon"});
-    return ligne;
-  }
   rubrique({micro_01: "Amnios"});
-  const membranes = rubrique({micro_02: "Membranes"});
-  if (membraneBichoriale) {
-    const label = element("label", "Membrane de type bichorial");
-    label.className = "bichoriale";
-    const choix = element("input");
-    choix.type = "checkbox";
-    choix.id = prefixe + "_micro_02_bichoriale";
-    choix.checked = microscopie.membrane_bichoriale === true;
-    choix.onchange = () => { microscopie.membrane_bichoriale = choix.checked; };
-    label.prepend(choix);
-    membranes.prepend(label);
-  }
-  if (!sansCordon) rubrique({micro_03: "Cordon"});
+  rubrique({micro_02: "Membranes"});
+  rubrique({micro_03: "Cordon"});
   const plaque = rubrique({micro_05: "Vaisseaux", micro_04: "Amnios", micro_06: "Inflammation"});
   plaque.id = prefixe + "_micro_plaque_choriale";
   const titrePlaque = element("h3", "Plaque choriale");
@@ -1252,13 +1270,6 @@ function majChoix(prefixe) {
   });
 }
 
-const LIBELLES_GEMELLAIRES = {
-  bcba_separes: "Grossesse gémellaire bichoriale biamniotique à placentas séparés.",
-  bcba_fusionnes: "Placenta gémellaire bichorial biamniotique à placentas fusionnés.",
-  mcba: "Grossesse gémellaire monochoriale biamniotique.",
-  mcma: "Grossesse gémellaire monochoriale monoamniotique.",
-};
-
 function blocEchantillonnage(parent, valeurs, autreValeur, titre) {
   const champ = champClinique(parent, "blocs_apres_fixation", titre,
     valeurs.releve_inclusion_blocs ?? autreValeur, "number", true,
@@ -1267,20 +1278,69 @@ function blocEchantillonnage(parent, valeurs, autreValeur, titre) {
   champ.step = "1";
 }
 
+function afficherMasseCommune(ligne, section, donnees) {
+  const masse = donnees.masse_commune ??= {};
+  const macro = masse.macroscopie ??= {};
+  const ancien = donnees.ensemble ?? {};
+  for (const [cle, historique] of [["macro_01", "poids"], ["macro_03", "longueur"],
+                                   ["macro_04", "largeur"], ["macro_05", "epaisseur"]]) {
+    if (!Object.hasOwn(macro, cle) && Object.hasOwn(ancien, historique)) macro[cle] = ancien[historique];
+  }
+  const champs = champsSingleton(section, macro, "p1");
+  const galette = rubriqueSingleton(ligne, "Masse placentaire commune");
+  afficherGalette(galette, champs, masse, "p1", "", true);
+  champSingleton(galette, {id: "reception", label: "Conditions de réception", multiligne: true}, macro, "p1");
+
+  const territoires = [1, 2].map(numero => {
+    const placenta = donnees["placenta_" + numero] ??= {};
+    const valeurs = placenta.macroscopie ??= {};
+    const prefixe = "pterritoire_" + numero;
+    const champsTerritoire = champsSingleton(section, valeurs, prefixe);
+    const territoire = rubriqueSingleton(ligne, "Territoire jumeau " + numero);
+    placerDimensions(territoire, champsTerritoire);
+    placerChamps(territoire, champsTerritoire, {macro_01: "Poids du territoire en g"});
+    return {numero, valeurs, prefixe, champs: champsTerritoire};
+  });
+  afficherMembranes(ligne, champs, macro, "p1");
+  for (const t of territoires) afficherCordon(ligne, t.champs, t.valeurs, t.prefixe, "Cordon J" + t.numero);
+  afficherPlaques(ligne, champs);
+  for (const t of territoires) {
+    afficherTranches(ligne, t.champs, t.valeurs, t.prefixe, "Tranches de section en regard de J" + t.numero);
+  }
+  return macro;
+}
+
+function afficherMembraneInteramniotique(parent, donnees) {
+  const reunion = rubriqueSingleton(parent, "Membrane interamniotique");
+  const proposition = trame.membranes[mode.value];
+  const champ = champSingleton(reunion, {
+    id: "membrane_interamniotique", label: "Description de la membrane interamniotique", multiligne: true,
+  }, donnees, "micro").querySelector("textarea");
+  champ.placeholder = proposition;
+  const reprendre = element("button", "Reprendre la proposition");
+  reprendre.type = "button";
+  reprendre.className = "mini";
+  reprendre.onclick = () => {
+    champ.value = proposition;
+    champ.dispatchEvent(new Event("input", {bubbles:true}));
+    champ.focus();
+  };
+  reunion.append(reprendre);
+}
+
 function afficher() {
-  if (placentaIsole) {
-    document.title = titresPlacentaIsole[mode.value || (singleton ? "singleton" : configurationDemandee)] ?? "Placenta";
+  if (dossierIntegre) {
+    document.title = titresConfiguration[mode.value || configurationDemandee] ?? "Placenta";
     document.querySelector("h1").firstChild.textContent = document.title + " ";
   }
-  calculSingleton = undefined;
+  actualiserCentile = undefined;
   const lignes = initialiserSections();
   chargerStylesSingleton();
   if (!trame || !mode.value) return;
   const donnees = configurations[mode.value] ??= {};
-  const definition = Object.fromEntries(trame.map(section => [section.id, section]));
+  const definition = Object.fromEntries(trame.sections.map(section => [section.id, section]));
   const separes = mode.value === "bcba_separes";
-  const fusionnes = mode.value === "bcba_fusionnes";
-  const monochorial = mode.value === "mcba" || mode.value === "mcma";
+  const masseCommune = !singleton && !separes;
   const conflitTerme = reprendreTermeHistorique();
   if (conflitTerme && !renseigne(administratifClinique?.issue?.terme_sa)) {
     const indication = element("p", "Les termes historiques des deux placentas diffèrent. Vérifier le terme clinique commun.");
@@ -1288,54 +1348,62 @@ function afficher() {
     lignes.macroscopie.append(indication);
   }
 
-  if (fusionnes) {
-    const commun = rubriqueSingleton(lignes.macroscopie, "Ensemble placentaire");
-    donnees.ensemble ??= {};
-    for (const [id, label] of [...ensemble, ["distance", "Distance entre les deux insertions des cordons (cm)"]]) {
-      champSingleton(commun, {id, label, type: "nombre", min: 0}, donnees.ensemble, "ensemble");
-    }
-  }
-
   const etudes = [];
-  if (singleton || monochorial) {
-    const masse = singleton ? donnees : (donnees.masse_commune ??= {});
-    const titre = singleton ? "Placenta" : "Masse placentaire commune";
-    afficherMacroscopie(lignes.macroscopie, definition.macroscopie, masse, 1, {titre, sansCordon: monochorial});
-    const micro = afficherMicroscopie(lignes.microscopie, definition.microscopie, masse, 1,
-      {titre, sansCordon: monochorial});
-    etudes.push({ligne: micro, microscopie: masse.microscopie, numero: 1});
-    blocEchantillonnage(el("macroscopie"), masse.macroscopie, "", "Nombre total de blocs");
-  }
-  if (!singleton) {
+  if (singleton) {
+    afficherMacroscopie(lignes.macroscopie, definition.macroscopie, donnees, 1, {titre: "Placenta"});
+    const micro = afficherMicroscopie(lignes.microscopie, definition.microscopie, donnees, 1, {titre: "Placenta"});
+    etudes.push({ligne: micro, microscopie: donnees.microscopie, numero: 1});
+    blocEchantillonnage(el("macroscopie"), donnees.macroscopie, "", "Nombre total de blocs");
+  } else {
+    const commun = donnees.macroscopie_commune ??= {};
+    let historiqueTotal;
+    if (masseCommune) {
+      const masse = afficherMasseCommune(lignes.macroscopie, definition.macroscopie, donnees);
+      historiqueTotal = masse.releve_inclusion_blocs;
+      const methode = element("p", trame.methode);
+      methode.className = "note";
+      el("microscopie").insertBefore(methode, lignes.microscopie);
+      afficherMembraneInteramniotique(lignes.microscopie, donnees);
+    }
     for (const numero of [1, 2]) {
       const placenta = donnees["placenta_" + numero] ??= {};
-      const index = monochorial ? "cordon_" + numero : numero;
-      const titre = monochorial ? "Cordon du jumeau " + numero : "Placenta jumeau " + numero;
-      const macro = afficherMacroscopie(lignes.macroscopie, definition.macroscopie, placenta, index,
-        {titre, cordonSeul: monochorial});
-      if (fusionnes) {
-        champSingleton(macro, {id: "pourcentage", label: "Pourcentage de la galette placentaire", type: "nombre",
-          min: 0, max: 100}, placenta.macroscopie, "p" + numero);
-      }
-      const micro = afficherMicroscopie(lignes.microscopie, definition.microscopie, placenta, index,
-        {titre: monochorial ? titre : "Jumeau " + numero, cordonSeul: monochorial, membraneBichoriale: fusionnes});
-      if (!monochorial) etudes.push({ligne: micro, microscopie: placenta.microscopie, numero});
+      if (separes) afficherMacroscopie(lignes.macroscopie, definition.macroscopie, placenta, numero,
+        {titre: "Placenta jumeau " + numero});
+      const micro = afficherMicroscopie(lignes.microscopie, definition.microscopie, placenta, numero,
+        {titre: "Jumeau " + numero});
+      etudes.push({ligne: micro, microscopie: placenta.microscopie, numero});
     }
-    if (separes || fusionnes) {
-      const commun = donnees.macroscopie_commune ??= {};
-      const anciens = [1, 2].map(n => Number(donnees["placenta_" + n]?.macroscopie?.releve_inclusion_blocs));
-      const total = anciens.every(n => Number.isInteger(n) && n > 0) ? anciens[0] + anciens[1] : "";
-      blocEchantillonnage(el("macroscopie"), commun, total, "Nombre total de blocs");
-    }
-    const introduction = element("p", LIBELLES_GEMELLAIRES[mode.value]);
+    const anciens = [1, 2].map(n => Number(donnees["placenta_" + n]?.macroscopie?.releve_inclusion_blocs));
+    const total = historiqueTotal ?? (anciens.every(n => Number.isInteger(n) && n > 0) ? anciens[0] + anciens[1] : "");
+    blocEchantillonnage(el("macroscopie"), commun, total, "Nombre total de blocs");
+    const introduction = element("p", trame.introductions[mode.value]);
     introduction.className = "note";
     el("conclusion").insertBefore(introduction, lignes.conclusion);
   }
-  if (monochorial) {
-    lignes.conclusion.append(element("p",
-      "Les conclusions spécifiques à cette configuration doivent être validées avant leur utilisation.", "hint"));
-  } else {
+  if (singleton) {
     champSingleton(lignes.conclusion, definition.conclusion.champs[0], donnees.conclusion ??= {}, "conclusion");
+  } else {
+    const conclusions = donnees.conclusions ??= {};
+    if (masseCommune) {
+      champSingleton(lignes.conclusion, {
+        id: "masse", label: "Caractérisation de la masse placentaire", type: "unique",
+        choix: trame.trophicite,
+      }, conclusions, "conclusion");
+    }
+    for (const jumeau of ["j1", "j2"]) {
+      const bloc = element("div");
+      bloc.className = "conclusion-jumeau row";
+      bloc.append(element("h3", "Conclusion jumeau " + jumeau.slice(1)));
+      const saisie = conclusions[jumeau] ??= {};
+      for (const champ of definition.conclusion.champs) {
+        champSingleton(bloc, champ, saisie, "conclusion_" + jumeau);
+      }
+      champSingleton(bloc, {id: "autre", label: "Autre", multiligne: true}, saisie, "conclusion_" + jumeau);
+      lignes.conclusion.append(bloc);
+    }
+    const globale = champSingleton(lignes.conclusion,
+      {id: "globale", label: "Conclusion globale", multiligne: true}, conclusions, "conclusion");
+    globale.classList.add("conclusion-globale");
   }
   [1, 2].forEach(numero => majChoix("p" + numero));
   actualiserTerme();
@@ -1346,7 +1414,7 @@ async function reprendreSingleton(doc) {
   singletonLu = doc ?? {};
   singletonLu.sections ??= [];
   const donnees = {};
-  for (const definition of trame) {
+  for (const definition of trame.sections) {
     let section = singletonLu.sections.find(s => s.id === definition.id);
     if (!section) {
       section = {id: definition.id, titre: definition.titre, champs: {}};
@@ -1376,6 +1444,7 @@ async function relire(doc) {
   if (!el("operateur").value) el("operateur").value = doc.operateur ?? "";
   afficher();
   rendreRenseignementsCliniques();
+  dernierEtatPlacenta = etatPlacenta(documentPlacenta());
 }
 
 async function lireAdministratif(numero) {
@@ -1422,7 +1491,8 @@ async function charger() {
     el("sections").inert = false;
     el("renseignementsCliniques").inert = false;
     el("dossier").readOnly = true;
-    mode.disabled = false;
+    mode.disabled = dossierIntegre;
+    dernierEtatPlacenta = etatPlacenta(documentPlacenta());
     if (el("hubRetour")) el("hubRetour").href = "/?dossier=" + encodeURIComponent(numero);
     etat.textContent = doc ? "Saisie retrouvée." : "Nouvelle saisie.";
   } catch (e) {
@@ -1439,9 +1509,13 @@ function collecter() {
     invalide.reportValidity();
     throw new Error("Vérifier les mesures saisies.");
   }
+  if (singleton && el("accordDivergences") && !el("accordDivergences").checked)
+    throw new Error("Confirmer les mesures partagées avec Macro placenta.");
+  return structuredClone(documentPlacenta());
+}
+
+function documentPlacenta() {
   if (singleton) {
-    if (el("accordDivergences") && !el("accordDivergences").checked)
-      throw new Error("Confirmer les mesures partagées avec Macro placenta.");
     const donnees = configurations.singleton;
     const doc = {...singletonLu, module: MODULE, schema_version: SCHEMA, module_version: VERSION,
       dossier: numeroCharge, operateur: el("operateur").value.trim(), exported_at: new Date().toISOString(),
@@ -1457,6 +1531,14 @@ function collecter() {
       exported_at: new Date().toISOString(), configuration: mode.value, configurations,
       renseignements_cliniques: renseignementsCliniques};
 }
+
+function etatPlacenta({exported_at, liaison_versions, ...document}) {
+  return JSON.stringify(document);
+}
+window.placentaModifie = () => Boolean(dernierEtatPlacenta && numeroCharge && mode.value &&
+  etatPlacenta(documentPlacenta()) !== dernierEtatPlacenta);
+window.enregistrementPlacentaEnCours = () => el("hubSave")?.disabled === true;
+window.addEventListener("hub:enregistre", event => { dernierEtatPlacenta = etatPlacenta(event.detail); });
 
 mode.addEventListener("change", () => {
   const etaitSepare = el("renseignementsCliniques").dataset.configuration === "bcba_separes";

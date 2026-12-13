@@ -187,6 +187,7 @@
     var n = numero();
     this.disabled = true;
     dire("préparation…");
+    var enregistre = false;
     try {
       var doc = window.paquet ? await window.paquet() : window.collecter();
       if(window.MODULE === "macro_placenta") {
@@ -217,6 +218,7 @@
       });
       var o = await r.json();
       if (!r.ok) throw new Error(o.erreur || ("HTTP " + r.status));
+      enregistre = true;
       if(window.MODULE === "macro_placenta") await reprendreVersions(n);
       dire(o.message);
       window.dispatchEvent(new CustomEvent("hub:enregistre", {detail:doc}));
@@ -228,6 +230,7 @@
       dire("échec : " + e.message, true);
     }
     this.disabled = window.saisieMacroActive === false;
+    return enregistre;
   };
 
   /* ── Relire ──────────────────────────────────────────────────────────────

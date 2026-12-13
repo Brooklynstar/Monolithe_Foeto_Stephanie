@@ -299,7 +299,7 @@ def renseignements_cliniques(clinique, *, gemellaire=False, complement=False, bc
     antecedents = groupe('atcd_obs')
     if placenta_isole:
         details.extend(donnees(antecedents, (
-            ('gestite', 'Gestité'), ('parite', 'Parité'), ('fcf', 'Antécédents FCF'),
+            ('gestite', 'Gestité'), ('parite', 'Parité'),
             ('fcs', 'Antécédents FCS'), ('ivg', 'Antécédents IVG'), ('autre', 'Autre'),
             ('fcs_detail', 'Précision FCS'),
         )))

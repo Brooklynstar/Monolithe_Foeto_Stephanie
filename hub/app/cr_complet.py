@@ -131,10 +131,10 @@ def texte_clinique(ctx):
     autres_antecedents = []
     libelle_fcs = 'ATCD FCS' if bcba_separes else 'Antécédents FCS'
     libelle_ivg = 'ATCD IVG' if bcba_separes else 'Antécédents d’IVG'
-    if gemellaire:
-        for cle, label in (('ivg', libelle_ivg), ('autre', 'Autre')):
-            if valeur := placenta_liaison.texte_clinique(obs.get(cle)):
-                autres_antecedents.append(f'{label} : {valeur}')
+    if valeur := placenta_liaison.texte_clinique(obs.get('ivg')):
+        autres_antecedents.append(f'{libelle_ivg} : {valeur}')
+    if gemellaire and (valeur := placenta_liaison.texte_clinique(obs.get('autre'))):
+        autres_antecedents.append(f'Autre : {valeur}')
     commentaire = texte(atcd.get('fdr_commentaire'))
     contexte = phrase(grossesse.get('contexte_clinique'))
     antecedents = lignes(*texte(atcd.get('atcd_medicaux')).splitlines())
@@ -410,44 +410,53 @@ def alertes(ctx, donnees_placenta):
     return avis, polydactylie
 
 
+def placenta_gemellaire_bloc(gemellaire, *, avec_clinique=False):
+    clinique = bloc('Renseignements cliniques', gemellaire['renseignements_cliniques']) if avec_clinique else None
+    conclusion = bloc('Conclusion', gemellaire['conclusion'], sous=[
+        bloc(titre, lignes) for titre, lignes in gemellaire['conclusions']
+    ])
+    observations_communes = []
+    if gemellaire['configuration'] == 'bcba_separes':
+        descriptions = [list(plac['macroscopie']) for plac in gemellaire['placentas']]
+        # Le modèle place la pesée commune avant les deux descriptions.
+        if len(descriptions) == 2:
+            pesee = next((ligne for ligne in descriptions[0] if ligne.startswith('Conditions de pesée : ')), None)
+            if pesee and pesee in descriptions[1]:
+                observations_communes.append(pesee)
+                for description in descriptions:
+                    description.remove(pesee)
+        macroscopies = [
+            bloc(f'Placenta jumeau {i}', description)
+            for i, description in enumerate(descriptions, 1)
+        ]
+    else:
+        macroscopies = [bloc(titre, lignes) for titre, lignes in gemellaire['macroscopie_commune']]
+    if gemellaire.get('echantillonnage'):
+        macroscopies.append(bloc('', [gemellaire['echantillonnage']]))
+    microscopies = [
+        bloc(plac['titre'], plac['microscopie'], sous=[
+            bloc('Étude immunohistochimique', plac['immunohistochimie']),
+        ])
+        for plac in gemellaire['placentas']
+    ]
+    if all(microscopies[:2]) and len(microscopies) >= 2:
+        microscopies[1]['espacement_avant'] = True
+    if gemellaire.get('membrane_interamniotique'):
+        microscopies.insert(0, bloc('Membrane interamniotique', [gemellaire['membrane_interamniotique']]))
+    methode = [gemellaire.get('methode_microscopique')] if any(microscopies) else []
+    return bloc('Placenta gémellaire', sous=[
+        clinique,
+        bloc('Macroscopie', observations_communes, sous=macroscopies),
+        bloc('Microscopie', methode, sous=microscopies),
+        conclusion,
+    ])
+
+
 def placenta_bloc(ctx):
-    gemellaire = ctx.get('placenta_gemellaire')
-    if gemellaire:
-        if gemellaire.get('configuration') == 'bcba_separes':
-            macroscopies = [
-                bloc(f'Placenta jumeau {i}', plac['macroscopie'])
-                for i, plac in enumerate(gemellaire['placentas'], 1)
-            ]
-            if gemellaire.get('echantillonnage'):
-                macroscopies.append(bloc('', [gemellaire['echantillonnage']]))
-            microscopies = [
-                bloc(f'Jumeau {i}', plac['microscopie'], sous=[
-                    bloc('Étude immunohistochimique', plac['immunohistochimie']),
-                ])
-                for i, plac in enumerate(gemellaire['placentas'], 1)
-            ]
-            section = bloc('Placenta', sous=[
-                bloc('Macroscopie', sous=macroscopies),
-                bloc('Microscopie', sous=microscopies),
-                bloc('Conclusion placentaire', gemellaire['conclusion']),
-            ])
-        else:
-            placentas = [
-                bloc(plac.get('titre') or f'Placenta {i}', sous=[
-                    bloc('Macroscopie', plac['macroscopie']),
-                    bloc('Microscopie', plac['microscopie'], sous=[
-                        bloc('Étude immunohistochimique', plac.get('immunohistochimie', [])),
-                    ]),
-                ])
-                for i, plac in enumerate(gemellaire['placentas'], 1)
-            ]
-            section = bloc('Placenta', sous=[
-                bloc('Ensemble placentaire', [*gemellaire['ensemble'], gemellaire.get('distance')]),
-                *placentas, bloc('', [gemellaire.get('echantillonnage')]),
-                bloc('Conclusion placentaire', gemellaire['conclusion']),
-            ])
+    if gemellaire := ctx.get('placenta_gemellaire'):
+        section = placenta_gemellaire_bloc(gemellaire)
         if section:
-            section['titre_placenta_word'] = True
+            section['presentation_gemellaire'] = True
         return section
     sections = {s['titre']: s for s in (ctx['placenta_formulaire'] or {}).get('sections', [])}
     macro = sections.get('Macroscopie', {})
