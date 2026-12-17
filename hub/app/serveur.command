@@ -72,5 +72,6 @@ if [ -f "$CONFIG" ]; then
 fi
 
 echo "Monolithe Fœto — Stéphanie (port 5005 par défaut)"
-echo "Garder cette fenêtre ouverte ; Ctrl+C arrête uniquement cette version."
-"$PYTHON" "$ICI/serveur.py" --base "$BASE" --ouvrir-navigateur "$@"
+# Le processus du raccourci devient le serveur. Le Terminal ou l'IDE
+# peuvent arrêter ce PID même lorsqu'ils signalent le lanceur seul.
+exec "$PYTHON" -u "$ICI/serveur.py" --base "$BASE" --ouvrir-navigateur "$@"

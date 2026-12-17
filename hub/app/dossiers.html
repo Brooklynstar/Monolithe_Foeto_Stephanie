@@ -624,9 +624,6 @@ function pastilleStatut(s){
   var c = s === "complet" ? "ok" : s === "clos" ? "" : s === "ouvert" ? "chaud" : "att";
   return '<span class="pastille ' + c + '">' + esc(LIB_STATUT[s] || s) + "</span>";
 }
-function pastilleMacro(d){
-  return d.macro_refaite ? ' <span class="pastille att">macro refaite fixée</span>' : "";
-}
 /* Une saisie porte le nom de son module ; la fiche la range dans un créneau.
    Les dix-sept grilles de microscopie partagent le créneau « microscopie » :
    un dossier peut en avoir zéro, une ou dix-sept, ça reste une ligne. */
@@ -711,7 +708,7 @@ function rendreListe(){
     return '<div class="cas' + (COURANT === d.numero ? " sel" : "") +
       '" data-num="' + esc(d.numero) + '">' +
       '<div class="l1"><span class="n">' + esc(d.numero) + "</span>" +
-        '<span class="s">' + pastilleStatut(d.statut) + pastilleMacro(d) + "</span></div>" +
+        '<span class="s">' + pastilleStatut(d.statut) + "</span></div>" +
       '<div class="l2">' + esc(terme(d)) + " · " + esc(d.type_issue || "issue —") +
         (d.indication ? " · " + esc(d.indication) : "") + "</div>" +
       '<div class="l3">' + jauge(d) +
@@ -904,6 +901,15 @@ function rendreArbre(o){
   return (simples.length ? '<div class="grille">' + simples.join("") + "</div>" : "") + blocs;
 }
 
+function resumeParcours(d){
+  return (d.parcours_organes||[]).map(function(f){
+    const textes=f.items.map(x=>[x.section,x.groupe,x.presence==="absent"?"Noté absent":"",x.libelle,x.mesure].filter(Boolean).join(" · "));
+    for(const [nom,v] of Object.entries(f.notes||{})) if(v) textes.push(nom+" · "+v);
+    if(f.commentaire) textes.push(f.commentaire);
+    if(!textes.length) return "";
+    return "<h3>"+esc(f.titre)+"</h3><ul>"+textes.map(t=>"<li>"+esc(t)+"</li>").join("")+"</ul>";
+  }).join("");
+}
 function rendreModule(s){
   var d = s.donnees || {};
   if (!Object.keys(d).length)
@@ -921,7 +927,7 @@ function rendreModule(s){
     }).join('')+'<div id="percentilesFormulaireHub">Calcul des percentiles…</div>';
     if(SERVI){var n=COURANT;setTimeout(function(){api('/api/dossiers/'+encodeURIComponent(n)+'/percentiles-placenta-formulaire').then(function(o){var e=document.getElementById('percentilesFormulaireHub');if(e&&COURANT===n)e.innerHTML=o.html;}).catch(function(e){var x=document.getElementById('percentilesFormulaireHub');if(x)x.textContent=e.message;});},0);}
   }
-  else if (d.etapes) corps = rendreEtapes(d);
+  else if (d.etapes) corps = resumeParcours(d) + rendreEtapes(d);
   else if (d.etages) corps = rendreEtages(d);
   else if (d.mesures){
     var reste = {};
@@ -1144,14 +1150,16 @@ function ouvrir(numero, garderOnglet, quitterConfirme){
   $("aucunCas").hidden = true;
   $("fiche").hidden = false;
   $("ficheNum").textContent = numero;
-  $("ficheStatut").innerHTML = pastilleStatut(d.statut) + pastilleMacro(d);
+  $("ficheStatut").innerHTML = pastilleStatut(d.statut);
   $("ficheResume").textContent = (placentaIsole(d) ? "Examen placentaire seul · " : "") +
     terme(d) + " · " + (d.type_issue || "—") + " · " +
     (placentaIsole(d) ? "" : (d.sexe || "—") + " · ") + resumeModules(d) + " modules";
 
   var slugs = {};
   Object.keys(INDEX.modules || {}).forEach(function(sl){
-    slugs[INDEX.modules[sl].module] = sl;
+    var m = INDEX.modules[sl];
+    if (!grilleOrgane(m) || sl === m.module || slugs[m.module] !== m.module)
+      slugs[m.module] = sl;
   });
   $("ficheActions").innerHTML = SERVI
     ? ["ouvert","en_cours","complet","clos"].map(function(st){
@@ -1211,9 +1219,6 @@ function panneauDossier(d, slugs){
       esc(d.remarques || "") + '" placeholder="note de suivi, décision, ce qui reste à faire"></div>' +
       '<div class="field" style="flex:0 0 auto"><button class="btn ghost" onclick="poserRemarques(' +
       js(d.numero) + ')">Enregistrer</button></div></div>';
-    h += '<label class="noprint" style="display:block;margin-top:8px"><input type="checkbox"' +
-      (d.macro_refaite ? " checked" : "") + ' onchange="poserMacroRefaite(' + js(d.numero) +
-      ', this.checked)"> Macroscopie refaite sur pièce fixée</label>';
   } else if (d.remarques){
     h += '<h3>Remarques</h3><p style="margin:0">' + esc(d.remarques) + "</p>";
   }
@@ -1277,8 +1282,33 @@ function panneauDossier(d, slugs){
    grille est observation, l'interprétation se fait ailleurs. Les valeurs
    posées se comptent mais ne se déplient pas ici : leur forme est propre à
    chaque organe, et c'est la grille qui sait la lire. */
+function grilleOrgane(m){
+  return m.groupe === "micro" && /^grille_(?!placenta(?:_|$))/.test(m.module);
+}
+function grillePourRelire(s, parDefaut){
+  var versions = Object.values(INDEX.modules || {}).filter(function(m){
+    return grilleOrgane(m) && m.module === s.module;
+  });
+  if (!versions.length) return parDefaut;
+  var version = s.module_version || "";
+  var exacte = versions.find(function(m){ return m.module_version === version; });
+  if (exacte) return exacte.slug;
+  // Un numéro de version ancien peut ne plus être distribué. Garder sa famille
+  // quand elle existe, en particulier pour les formats distincts du rein.
+  var majeure = version.split(".")[0];
+  var famille = versions.find(function(m){
+    return majeure && (m.module_version || "").split(".")[0] === majeure;
+  });
+  // Une variante retirée peut avoir une structure différente. Ne jamais
+  // réinterpréter ses valeurs avec une version antérieure du formulaire.
+  if (version && !famille) return null;
+  if (famille && version.localeCompare(famille.module_version, "fr", {numeric:true}) > 0) return null;
+  if (famille) return famille.slug;
+  if (s.schema_version === "0.1.0" || s.schema_version === "0.2.0") return parDefaut;
+  return versions[versions.length - 1].slug;
+}
 function panneauMicroscopie(d, slugs){
-  var ls = saisiesDe(d, "microscopie").slice().sort(function(a, b){
+  var ls = saisiesDe(d, "microscopie").filter(s=>s.module !== "grille_cerveau_moelle").sort(function(a, b){
     return (a.donnees.organe || "").localeCompare(b.donnees.organe || "", "fr");
   });
   var lien = SERVI && slugs["microscopie"]
@@ -1291,18 +1321,38 @@ function panneauMicroscopie(d, slugs){
       "?dossier=" + encodeURIComponent(d.numero) + operateurUrl() + '">Ouvrir Microscopie multi-organes</a>'
     : "";
   var acces = multiOrganes
-    ? '<p class="noprint">' + multiOrganes + ' <span class="note">Sélectionner un organe pour afficher ses cadres Normal et Anormal.</span></p>'
+    ? '<p class="noprint">' + multiOrganes + ' <span class="note">Parcours Bordeaux · choisir Normal ou Anormal directement sur la ligne de l’organe.</span></p>'
     : "";
+  if (SERVI && slugs.neuropath) acces +=
+    '<p class="noprint"><a class="btn ghost" target="_blank" rel="noopener" href="/modules/' +
+    esc(slugs.neuropath) + "?dossier=" + encodeURIComponent(d.numero) + operateurUrl() +
+    '#neuro_micro-cerveau_moelle">Microscopie de l’encéphale et de la moelle épinière</a></p>';
+  if (SERVI){
+    var modules = INDEX.modules || {};
+    var saisies = new Set(ls.map(function(s){ return s.module; }));
+    var nouvelles = Object.values(modules).filter(function(m){
+      return grilleOrgane(m) && m.module !== "grille_thyroide" && slugs[m.module] === m.slug && !saisies.has(m.module);
+    });
+    if (nouvelles.length)
+      acces += '<details class="noprint"><summary>Saisir une grille par organe</summary><p>' +
+        nouvelles.map(function(m){
+          return '<a class="btn ghost mini" target="_blank" rel="noopener" href="/modules/' +
+            esc(m.slug) + "?dossier=" + encodeURIComponent(d.numero) + operateurUrl() +
+            '">' + esc(m.titre) + '</a>';
+        }).join(" ") + "</p></details>";
+  }
   if (!ls.length)
     return acces + '<p class="vide">Aucune grille de lecture pour ce dossier.<br>' +
            '<span class="note">La microscopie n\'est pas attendue sur tous les ' +
            'dossiers : son absence ne rend pas la fiche incomplète.</span>' +
            (lien ? "<br><br>" + lien : "") + "</p>";
 
-  var h = acces + '<div class="grille" style="margin-bottom:16px">' +
-    tuile("organes lus", ls.length) +
+  const parcours = ls.flatMap(s=>s.donnees.parcours_organes||[]).filter(f=>f.items.length || f.commentaire || Object.values(f.notes||{}).some(Boolean));
+  const nbValeurs = s => (s.donnees.parcours_organes||[]).reduce((n,f)=>n+f.items.length+Number(!!f.commentaire)+Object.values(f.notes||{}).filter(Boolean).length,0) + (s.donnees.grille?compterFeuilles(s.donnees.grille):0);
+  var h = acces + ls.map(s=>resumeParcours(s.donnees)).join("") + '<div class="grille" style="margin-bottom:16px">' +
+    tuile("organes lus", parcours.length+ls.filter(s=>s.module!=="micro").length) +
     tuile("valeurs posées", ls.reduce(function(n, s){
-      return n + (s.donnees.grille ? compterFeuilles(s.donnees.grille) : 0); }, 0)) +
+      return n + nbValeurs(s); }, 0)) +
     tuile("lecteurs", (function(){
       var v = []; ls.forEach(function(s){ if (s.operateur && v.indexOf(s.operateur) < 0) v.push(s.operateur); });
       return v.join(", ") || "—"; })()) +
@@ -1313,17 +1363,19 @@ function panneauMicroscopie(d, slugs){
        "</tr></thead><tbody>" +
     ls.map(function(s){
       var o = s.donnees || {};
-      var sl = slugs[s.module];
+      var sl = grillePourRelire(s, slugs[s.module]);
       return "<tr><td><b>" + esc(o.organe || s.module.replace("grille_", "")) + "</b>" +
         (o.source ? '<div class="note" style="margin:2px 0 0">' + esc(o.source) + "</div>" : "") +
         "</td><td>" + esc(s.module_version || "—") + "</td><td>" +
         '<span class="pastille' + (s.provenance === "poste" ? " att" : "") + '">' +
         esc(s.provenance) + "</span></td><td>" + esc(s.operateur || "—") +
-        '</td><td class="num">' + (o.grille ? compterFeuilles(o.grille) : 0) +
+        '</td><td class="num">' + nbValeurs(s) +
         "</td><td>" + esc(dateCourte(s.ingere_at)) + "</td><td>" +
         (SERVI && sl ? '<a class="btn ghost mini" target="_blank" rel="noopener" href="/modules/' +
           esc(sl) + "?dossier=" + encodeURIComponent(d.numero) + operateurUrl() +
-          '">rouvrir</a>' : "") + "</td></tr>";
+          '">rouvrir</a>' : (SERVI && s.module.startsWith("grille_") ?
+            '<details><summary>Ancienne grille · lecture seule</summary><pre>' +
+            esc(JSON.stringify(o, null, 2)) + '</pre></details>' : "")) + "</td></tr>";
     }).join("") + "</tbody></table></div>";
 
   ls.forEach(function(s){
@@ -1693,12 +1745,12 @@ $("btnCsv").onclick = function(){
   var l = filtres();
   var lignes = [["dossier","statut","terme_sa","terme_j","sexe","issue",
                  "date_reception","date_examen","modules","cliches","indication",
-                 "remarques","macro_refaite","derniere_reprise"].join(";")];
+                 "remarques","derniere_reprise"].join(";")];
   l.forEach(function(d){
     lignes.push([d.numero, d.statut, d.terme_sa, d.terme_j, d.sexe, d.type_issue,
                  d.date_reception, d.date_examen, modulesDe(d).join("|"), d.cliches,
                  (d.indication || "").replace(/[;\r\n]/g, " "),
-                 (d.remarques || "").replace(/[;\r\n]/g, " "), d.macro_refaite, d.derniere_ingestion]
+                 (d.remarques || "").replace(/[;\r\n]/g, " "), d.derniere_ingestion]
                 .map(function(v){ return v == null ? "" : v; }).join(";"));
   });
   var blob = new Blob(["﻿" + lignes.join("\r\n")], {type:"text/csv;charset=utf-8"});
@@ -1806,15 +1858,6 @@ function poserRemarques(numero){
   }).then(function(){ flash("Remarques enregistrées."); return rafraichir(); })
     .catch(function(e){ flash("Échec : " + e.message); });
 }
-function poserMacroRefaite(numero, oui){
-  api("/api/dossiers/" + encodeURIComponent(numero), {
-    method: "PUT", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({macro_refaite: oui ? "fixee" : ""})
-  }).then(function(){
-    flash(oui ? "Macro refaite fixée : signalé." : "Signalement retiré.");
-    return rafraichir();
-  }).catch(function(e){ flash("Échec : " + e.message); });
-}
 function reprendreRejet(nom){
   api("/api/rejets/" + encodeURIComponent(nom) + "/reprendre", {method:"POST"})
     .then(function(o){ flash(o.repris + " remis dans arrivee/."); return rafraichir(); })
@@ -1822,7 +1865,7 @@ function reprendreRejet(nom){
 }
 if (SERVI){
   $("sousTitre").innerHTML =
-    'Servie par <span class="mono">serveur.py</span>. Seuls le statut, les remarques et le signalement de macro refaite ' +
+    'Servie par <span class="mono">serveur.py</span>. Seuls le statut et les remarques ' +
     "se décident ici ; une constatation se corrige dans son module, qui l'enregistre au hub.";
   try { $("operateur").value = localStorage.getItem("hub_operateur") || ""; } catch(e){}
   $("operateur").addEventListener("input", function(){
@@ -2537,7 +2580,6 @@ function vueBiblio(v){
         '<div class="ctx-toggle" id="ctxToggle"><button class="active" data-ctx="" onclick="setContext(\'\')">Tous</button>' +
         '<button data-ctx="prenatal" onclick="setContext(\'prenatal\')">Prénatal</button><button data-ctx="postnatal" onclick="setContext(\'postnatal\')">Postnatal</button></div>' +
         '<label style="display:flex;align-items:center;gap:4px;font-size:11px;cursor:pointer"><input type="checkbox" id="hierToggle" checked onchange="state.useHierarchy=this.checked;updateRanking()"> Hiérarchie HPO</label>' +
-        '<label style="display:flex;align-items:center;gap:4px;font-size:11px;cursor:pointer" title="Questions et recherche limitées aux signes visibles à l\'échographie"><input type="checkbox" id="echoToggle" onchange="state.echographiste=this.checked;updateRanking()"> Mode échographiste</label>' +
         '<span id="akStatus" style="font-size:11px"></span></div>' +
       '<div id="akLoading">Chargement de la matrice…</div>' +
       '<div id="akMain" style="display:none"><div class="ak-wrap"><div>' +
@@ -2580,24 +2622,33 @@ function pageModules(){
   api("/api/modules").then(function(o){
     var noms = Object.keys(o).sort();
     var ini = ($("operateur") && $("operateur").value.trim()) || "";
-    $("panModules").innerHTML =
-      '<div class="scroll"><table><thead><tr><th>Module</th><th>Titre</th><th>Version</th>' +
-      "<th>Schéma</th><th>Groupe</th><th>Repris</th><th></th></tr></thead><tbody>" +
-      noms.map(function(n){
-        var m = o[n];
-        var url = "/modules/" + encodeURIComponent(n) + (ini ? "?operateur=" + encodeURIComponent(ini) : "");
-        var bloque = macroGrisee(m.module || n);
-        return '<tr' + (bloque ? ' class="macro-grise"' : m.ingerable ? "" : ' class="gris"') + '><td class="mono">' + esc(n) +
-               "</td><td>" + esc(m.titre || "—") + "</td><td>" + esc(m.module_version || "—") +
-               "</td><td>" + esc(m.schema_version || "—") + "</td><td>" + esc(m.groupe || "") +
-               "</td><td>" + (m.ingerable ? "oui" :
-                 '<span class="note" style="margin:0">pas d\'adaptateur</span>') +
-               '</td><td>' + (bloque ? '<button class="btn ghost mini" disabled>ouvrir</button>' :
-               '<a class="btn ghost mini" href="' + url + '" target="_blank" rel="noopener">ouvrir</a>') + '</td></tr>';
-      }).join("") + "</tbody></table></div>" +
+    function autreVersion(n){
+      var m = o[n];
+      return grilleOrgane(m) && n !== m.module && o[m.module]?.module === m.module;
+    }
+    function tableau(liste){
+      return '<div class="scroll"><table><thead><tr><th>Module</th><th>Titre</th><th>Version</th>' +
+        "<th>Schéma</th><th>Groupe</th><th>Repris</th><th></th></tr></thead><tbody>" +
+        liste.map(function(n){
+          var m = o[n];
+          var url = "/modules/" + encodeURIComponent(n) + (ini ? "?operateur=" + encodeURIComponent(ini) : "");
+          var bloque = macroGrisee(m.module || n);
+          return '<tr' + (bloque ? ' class="macro-grise"' : m.ingerable ? "" : ' class="gris"') + '><td class="mono">' + esc(n) +
+                 "</td><td>" + esc(m.titre || "—") + "</td><td>" + esc(m.module_version || "—") +
+                 "</td><td>" + esc(m.schema_version || "—") + "</td><td>" + esc(m.groupe || "") +
+                 "</td><td>" + (m.ingerable ? "oui" :
+                   '<span class="note" style="margin:0">pas d\'adaptateur</span>') +
+                 '</td><td>' + (bloque ? '<button class="btn ghost mini" disabled>ouvrir</button>' :
+                 '<a class="btn ghost mini" href="' + url + '" target="_blank" rel="noopener">ouvrir</a>') + '</td></tr>';
+        }).join("") + "</tbody></table></div>";
+    }
+    var variantes = noms.filter(autreVersion);
+    $("panModules").innerHTML = tableau(noms.filter(function(n){ return !autreVersion(n); })) +
+      (variantes.length ? "<details><summary>Autres versions des grilles par organe</summary>" +
+        tableau(variantes) + "</details>" : "") +
       '<p class="note">« Repris » dit si le hub sait ranger ce module en base : un ' +
       "module sans adaptateur s'ouvre et s'exporte, mais son JSON serait rejeté à " +
-      "l'ingestion. Les grilles de microscopie sont dans ce cas.</p>" +
+      "l'ingestion. Vérifier la colonne « Repris » pour chaque version.</p>" +
       '<p class="note">Les versions viennent des fichiers eux-mêmes, pas d\'une liste ' +
       "tenue à la main : un module rediffusé change ici sans qu'on touche au serveur. " +
       "Ouvrir un module depuis cette page le sert avec la liaison au hub greffée ; le " +
@@ -2803,8 +2854,6 @@ if (/[?&]selftest=1/.test(location.search)){
     chk("lisible : liste",          lisible(["a","b"]) === "a · b");
     chk("filtre plein texte",       ($("q").value = "asym", filtres().length === 0));
     chk("filtre sur numéro",        ($("q").value = "26P", filtres().length === 1));
-    chk("macro refaite signalée",   pastilleMacro({macro_refaite:"fixee"}).indexOf("fixée") > 0 &&
-                                    pastilleMacro({}) === "");
     chk("filtre sur remarques",     ($("q").value = "relire", filtres().length === 1));
     $("q").value = "";
     chk("filtre module manquant",   ($("fManque").value = "administratif", filtres().length === 1));

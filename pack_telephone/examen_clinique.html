@@ -344,6 +344,8 @@ var GENEST = [
 function genestDe(k){ return GENEST.filter(function(g){ return g[0] === k; })[0] || null; }
 
 var N_TRAME = POSITIONS.reduce(function(a, p){ return a + p.photos.length; }, 0);
+const RUBRIQUES_ANORMALES = new Set(["general", "cou_thorax"]);
+const ITEMS_ANORMAUX = new Set(["aspect_general", "symetrie", "proportions", "cou", "thorax"]);
 var N_ITEMS = ETAGES.reduce(function(a, e){ return a + e.items.length; }, 0);
 
 /* ── Signes codés HPO ──────────────────────────────────────────────────────
@@ -500,7 +502,8 @@ function rechercher(id, q){
              '<div class="tete">' +
                '<div class="lib">' + esc(i.l) + '</div>' +
                '<div class="tog">' +
-                 '<button type="button" data-e="n" aria-pressed="false">' + esc(i.ln || "Normal") + '</button>' +
+                 (ITEMS_ANORMAUX.has(i.id) ? '' :
+                   '<button type="button" data-e="n" aria-pressed="false">' + esc(i.ln || "Normal") + '</button>') +
                  '<button type="button" data-e="a" aria-pressed="false">' + esc(i.la || "Anormal") + '</button>' +
                '</div>' +
              '</div>' +
@@ -559,11 +562,11 @@ function verrouiller(ouvert){
 }
 
 /* ── Items ────────────────────────────────────────────────────────────────── */
-var trameNormale = new Map(), ciblesNormales = new Set(), cochesNormales = new Map();
+var trameNormale = new Map(), ciblesNormales = new Set(ITEMS_ANORMAUX), cochesNormales = new Map();
 var anomaliesSansDetail = new Set();
 
 function afficherNormal(id){
-  if (!ciblesNormales.has(id)) return;
+  if (!ciblesNormales.has(id) || ITEMS_ANORMAUX.has(id)) return;
   var item = $("it_" + id);
   var options = trameNormale.get(id) || [];
   var liste = item.querySelector(".options-normales");
@@ -615,8 +618,9 @@ function anomalieDocumentee(id){
 }
 function majEtatMixte(id){
   if (!ciblesNormales.has(id)) return;
-  const normal = (cochesNormales.get(id) || []).length > 0;
-  $("it_" + id).dataset.etat = anomalieDocumentee(id) ? "a" : normal ? "n" : "";
+  const item = $("it_" + id);
+  const normal = (cochesNormales.get(id) || []).length > 0 || item.dataset.normalHistorique === "oui";
+  item.dataset.etat = anomalieDocumentee(id) ? "a" : normal ? "n" : "";
 }
 function ouvrirVolet(id, volet){
   const item = $("it_" + id);
@@ -656,10 +660,10 @@ function chargerTrameNormale(){
         majEtatMixte(id); majTallies(); enregistrer();
       };
       retirer.className = "retirer-anomalie";
-      detail.append(retirer);
+      if (!ITEMS_ANORMAUX.has(id)) detail.append(retirer);
     });
     ETAGES.forEach(function(e){
-      if (e.id === "cou_thorax") return;
+      if (RUBRIQUES_ANORMALES.has(e.id)) return;
       var cibles = e.items.filter(function(i){ return trameNormale.has(i.id); });
       if (!cibles.length) return;
       var bouton = document.createElement("button");
@@ -728,6 +732,21 @@ document.addEventListener("click", function(ev){
   if (tog){
     var it = tog.closest(".item"), id = it.dataset.item;
     /* un second appui sur l'état actif le retire : l'item redevient non évalué */
+    if (ITEMS_ANORMAUX.has(id)) {
+      const actif = it.dataset.volet === "a";
+      if (actif && (chipsDe(id).length || $("tx_" + id).value.trim())) {
+        if (!confirm("Retirer les anomalies et les précisions de cette rubrique ?")) return;
+        poserChips(id, []);
+        $("tx_" + id).value = "";
+      }
+      if (actif) anomaliesSansDetail.delete(id);
+      else if (!anomalieDocumentee(id)) anomaliesSansDetail.add(id);
+      const retrait = it.querySelector(".retirer-anomalie");
+      if (retrait) retrait.hidden = true;
+      ouvrirVolet(id, actif ? "" : "a");
+      majEtatMixte(id); majTallies(); enregistrer();
+      return;
+    }
     if (ciblesNormales.has(id)) {
       ouvrirVolet(id, it.dataset.volet === tog.dataset.e ? "" : tog.dataset.e);
       return;
@@ -976,6 +995,7 @@ function collecter(){
           return {
             id: i.id, label: i.l,
             ...(cochesNormales.has(i.id) ? {normal_items: cochesNormales.get(i.id)} : {}),
+            ...($("it_" + i.id).dataset.normalHistorique === "oui" ? {normal_historique:true} : {}),
             commentaire: $("commentaire_" + i.id).value.trim() || null,
             etat: et === "n" ? "normal" : et === "a" ? "anormal" : null,
             /* 0.2.0 : chaque anomalie porte son hpo_id (null si vocabulaire non codé) ;
@@ -1000,6 +1020,8 @@ function appliquer(o){
   (o.etages || []).forEach(function(e){
     (e.items || []).forEach(function(i){
       if (!$("it_" + i.id)) return;
+      if (ITEMS_ANORMAUX.has(i.id)) $("it_" + i.id).dataset.normalHistorique =
+        i.normal_historique || (i.etat === "normal" && !Array.isArray(i.normal_items)) ? "oui" : "";
       if (Array.isArray(i.normal_items)) cochesNormales.set(i.id, i.normal_items);
       if (i.etat === "anormal" && !i.anomalies?.length && !i.precisions?.trim()) anomaliesSansDetail.add(i.id);
       const retrait = $("it_" + i.id).querySelector(".retirer-anomalie");
@@ -1021,6 +1043,7 @@ function vider(){
   document.querySelectorAll(".retirer-anomalie").forEach(b => { b.hidden = true; });
   ETAGES.forEach(function(e){
     e.items.forEach(function(i){
+      delete $("it_" + i.id).dataset.normalHistorique;
       poserEtat(i.id, null); poserChips(i.id, []); $("tx_" + i.id).value = ""; $("commentaire_" + i.id).value = "";
     });
   });

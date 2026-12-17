@@ -17,5 +17,5 @@ qu'on recopie ensuite dans `hub/arrivee/` de l'ordinateur — ou qu'on glisse su
 la page du hub. Le numéro de dossier est libre. Ajouter `?selftest=1` à
 l'adresse d'un module pour vérifier qu'il est intact (bandeau vert).
 
-Copies des fichiers de Macro/ et Radio/ du dépôt Monolithe_Foeto ; en cas de
+Copies des fichiers de modules/Macro/ et modules/Radio/ du dépôt Monolithe_Foeto ; en cas de
 doute, la source fait foi. Empreintes SHA-256 dans `EMPREINTES.txt`.

@@ -14,13 +14,15 @@ Monolithe Bordeaux adapte **Monolithe Foeto**, créé par Rémi Mathevet, aux be
 1. Télécharger une version publiée ou la branche **monolithe-bordeaux**. Décompresser le dossier de l’application.
 2. Installer Python 3.10 ou plus récent. La première installation prépare un environnement Python local et ses dépendances. Le guide Windows décrit aussi la préparation d’un lot hors ligne pour la DSI. [Guide Windows](docs/INSTALLATION_WINDOWS_DSI_CHU_BORDEAUX.md)
 3. Ouvrir **serveur.command** sur macOS ou **serveur.bat** sous Windows. Le hub ouvre son interface dans le navigateur habituel. [Hub local sur le port 5005](http://127.0.0.1:5005/)
-4. Pour une première prise en main, utiliser le dossier fictif fourni. [Dossier de démonstration](docs/DOSSIER_TEST_SLO.md)
+4. Pour une première prise en main, créer un dossier fictif dans une base de recette locale.
 
-La saisie, la base SQLite, les archives et les comptes rendus sont traités sur le poste. Après installation des dépendances, le hub peut fonctionner hors ligne. Les dossiers doivent être sauvegardés dans l’environnement local prévu à cet effet.
+Pour arrêter le serveur, faire **Ctrl+C** dans sa fenêtre de lancement. Sur macOS, fermer cette fenêtre du Terminal arrête aussi le serveur. Fermer la page du navigateur laisse le serveur en service.
 
-## État du développement
+## Données locales
 
-Les parcours placentaires ont été testés dans Chrome sur macOS avec des dossiers fictifs. La configuration du poste Windows du CHU reste à qualifier. Les conclusions placentaires spécifiques aux configurations monochoriales restent à valider. [État et validation du module placentaire](docs/PLACENTA.md)
+La saisie, la base SQLite, les archives et les comptes rendus restent sur le poste. Sauvegarder la base locale avant une mise à jour et conserver son chemin. Après installation des dépendances, le hub peut fonctionner hors ligne.
+
+Pour transférer un dossier choisi, exporter son JSON depuis la fiche, puis importer ce fichier manuellement sur le poste destinataire, dans l’environnement prévu pour ces données. La publication du logiciel ne transfère aucun dossier.
 
 ## Crédits et licences
 

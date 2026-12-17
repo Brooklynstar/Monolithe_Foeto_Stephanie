@@ -16,8 +16,11 @@ Deux façons de s'en servir, avec les mêmes fichiers :
   un module sur un dossier, lui faire écrire directement au hub, clore un cas.
   Demande Flask.
 
-Version 1, à l'essai. Aucune donnée réelle ici : le seul numéro présent est le
-`26P0123` fictif du dépôt.
+**Sur le poste de travail, ce dossier contient des données confidentielles.**
+Les fichiers de démonstration d’`exemples/` sont réservés au dépôt de développement.
+La base `hub.sqlite`, l’index et les dossiers `archive/`, `arrivee/`, `photos/`
+et `rejets/` restent locaux.
+Consulter le [guide Bordeaux](../README.md) pour le lancement quotidien.
 
 ---
 
@@ -49,14 +52,8 @@ On corrige un adaptateur, on réindexe, rien d'autre ne bouge.
 **Rien ne se corrige en base.** Une erreur de saisie se corrige dans le module,
 qui la ré-enregistre. La nouvelle saisie devient courante, l'ancienne reste avec
 `courant = 0` : on garde la trace de ce qui avait été écrit et quand. Les seules
-choses qui se décident dans la page de gestion sont le statut, les remarques, le
-signalement « macro refaite fixée » et la clôture — des décisions, pas des
-constatations.
-
-**L'export le plus récent reste courant.** Deux exports du téléphone pour le même
-module (« x.json », « x (1).json ») se départagent à leur date d'export, pas à leur
-ordre d'arrivée : le plus ancien va à l'historique. Une saisie du poste est toujours
-courante. Contrôle : `python3 outils/verifier_ordre.py`.
+choses qui se décident dans la page de gestion sont le statut, les remarques et
+la clôture — des décisions, pas des constatations.
 
 ---
 
@@ -80,9 +77,7 @@ hub/
     gabarits/         les gabarits de compte rendu
     migrations/       les scripts de schéma, appliqués dans l'ordre
 
-  outils/             verifier_tables.py — audit des tables embarquées
-  references/         les tables de référence — vide dans le dépôt, voir son LISEZMOI
-  exemples/           six JSON de démonstration (dossier 26P0123), generer_cas.py
+  references/         les tables de référence et leur LISEZMOI
   calculateur-unifie.html  la référence biométrique du dépôt
   bamara.json         les constantes de site — propres au poste, hors dépôt
 
@@ -101,18 +96,10 @@ hub/
 
 ## Premier essai
 
-Les six JSON d'exemple sont déjà dans `arrivee/`. Il suffit de lancer :
-
-```
-app\ingest.bat
-```
-
-ou, si le python portable est ailleurs, `python app/ingest.py` (depuis `hub/`).
-
-Puis ouvrir `app/dossiers.html` par double-clic et y déposer `index.json`.
-
-Les six modules du dossier `26P0123` apparaissent, avec leurs six clichés.
-Pour recommencer : `copy exemples\*.json arrivee\` puis relancer.
+Lancer le serveur local et créer un dossier fictif dans une base de recette.
+Pour tester la reprise, glisser un JSON fictif dans la zone de dépôt du hub
+ou le copier dans `arrivee/` et lancer `app\ingest.bat` sous Windows ou
+`python app/ingest.py` depuis `hub/`.
 
 ## Le serveur local
 
@@ -121,10 +108,9 @@ app\serveur.bat
 ```
 
 ou `serveur.bat` à la racine du dépôt (il appelle celui-ci), ou
-`python app/serveur.py` (depuis `hub/`), puis <http://127.0.0.1:5005> dans cette
-branche de test. Sur Mac, double-cliquer `serveur.command` à la racine.
-Les lanceurs ouvrent le navigateur après réservation du port ; aucun délai
-manuel n'est nécessaire. [Guide Mac de la version intégrée](../docs/ESSAIS_MAC_TEST_INTEGRATION.md).
+`python app/serveur.py` (depuis `hub/`), puis <http://127.0.0.1:5005> dans Monolithe Bordeaux. Sur Mac, double-cliquer `serveur.command` à la racine.
+Les lanceurs ouvrent le navigateur après réservation du port. Arrêter le serveur
+avec **Ctrl+C** dans sa fenêtre de lancement.
 
 Pour Windows, préparer le lot complet et les roues compatibles selon le
 [guide d’installation DSI du CHU de Bordeaux](../docs/INSTALLATION_WINDOWS_DSI_CHU_BORDEAUX.md).
@@ -187,7 +173,7 @@ Onglet « Biblio ». Il reprend `data_hub_vN.zip`, publié par
 - `familles.json` — les familles de syndromes fœtaux, membres, signes cœur /
   partiels / discriminants, parenté entre membres ;
 - `fiches/` — les fiches de lecture microscopique, celles dont sortent les
-  grilles de `micro/`, rendues telles quelles (Markdown) ;
+  grilles de `modules/micro/`, rendues telles quelles (Markdown) ;
 - `genes.json` (v2) — gènes par syndrome et syndromes par gène.
 
 Le comparateur de syndromes (recouvrement, cousins HPO, gènes, parenté,
@@ -213,7 +199,7 @@ quitte le hub par un fichier.
    `<dossier>_bamara.json` par dossier déclarable non ouvert, chacun portant
    ses `_manques` ; « document » sur une ligne fait la même chose pour un seul.
    Le décompresser dans un dossier.
-2. Installer `BAMARA/bamara_fichier.user.js` dans Tampermonkey (bouton
+2. Installer `modules/BAMARA/bamara_fichier.user.js` dans Tampermonkey (bouton
    « Installer le script »). Sur bamara.bndmr.fr, son panneau reçoit les
    fichiers glissés ou le dossier choisi ; la file survit aux changements de
    page.
@@ -257,7 +243,7 @@ apparaît donc dans le compte rendu sans qu'on y touche, avec le libellé qu'a v
 la personne qui l'a rempli. Corollaire : ce qui n'est pas rempli ne s'écrit
 pas — un compte rendu qui aligne des « non renseigné » se relit mal.
 
-Les gabarits s'éprouvent sur un dossier complet, en base :
+Dans le dépôt de développement, les gabarits s'éprouvent sur un dossier complet, en base :
 
     python3 hub/outils/verifier_cr.py
 
@@ -279,10 +265,9 @@ fonction `t()`. Les noms de la base suivent ceux de Lumi (`terme_j`,
 reconnaît à ses variables et se rend avec les réglages de Lumi (pas de
 `trim_blocks`) ; `{# jinja: lumi #}` ou `{# jinja: hub #}` en tête tranche.
 
-    python3 hub/outils/verifier_lumi.py [dossier_des_gabarits_lumi]
+Dans le dépôt de développement, la commande suivante liste les champs manquants :
 
-rend chaque gabarit de Lumi et liste ce qui manque : ce qui reste, ce sont des
-champs que les modules d'ici ne saisissent pas (caryotype, gonades, valves…).
+    python3 hub/outils/verifier_lumi.py [dossier_des_gabarits_lumi]
 
 ### Vérifier les tables des modules
 
@@ -306,7 +291,7 @@ module : remplacer une table dans un document diffusé impose d'incrémenter son
 plus laquelle des deux versions est la bonne — seulement qu'elles diffèrent,
 et où.
 
-Premier usage, septembre 2026 : la table Maroun de `Macro/autopsie.html`
+Premier usage, septembre 2026 : la table Maroun de `modules/Macro/autopsie.html`
 divergeait de 232 valeurs sur 1014, et sa ligne 12 SA était un duplicata de la
 13 SA. Corrigée en 1.0.3.
 
@@ -467,7 +452,11 @@ Alors :
 `ADAPTATEURS` fait foi et est recopié dans la table `modules_supportes` à chaque
 migration : un lecteur SQL sait ce que la base sait ingérer sans lire le script.
 
-Versions couvertes aujourd'hui : administratif 0.3.0, examen_clinique 0.1.0,
+### Note historique sur la première version
+
+Les paragraphes suivants décrivent la V1. Pour Bordeaux, le catalogue de l’application indique les schémas pris en charge, y compris les grilles et le placenta. Le [guide actuel](../README.md) présente les parcours disponibles.
+
+Versions couvertes à l’époque : administratif 0.3.0, examen_clinique 0.1.0,
 biometrie_clinique 0.1.0, radio 0.1.0, autopsie 0.1.0, neuropath 0.1.0.
 Les grilles microscopiques et le placenta ne sont pas encore ingérés.
 

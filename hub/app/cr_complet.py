@@ -159,6 +159,18 @@ def texte_clinique(ctx):
     if rapport_placenta:
         paragraphes.extend(placenta_liaison.renseignements_cliniques(
             donnees, gemellaire=bool(gemellaire), complement=True))
+    bilan = (ctx.get('admin', {}).get('atcd_mat') or {}).get('bilan_infectieux') or {}
+    resultats = []
+    for nom in ('Toxoplasmose', 'Rubéole', 'CMV', 'Syphilis'):
+        tests = ('VDRL', 'TPHA') if nom == 'Syphilis' else ('IgM', 'IgG')
+        valeurs = [f'{test} {v}' for test in tests if (v := bilan.get(f'{nom}-{test}'))]
+        if valeurs:
+            resultats.append(nom + ' · ' + ', '.join(valeurs))
+    for nom in ('Hépatite B', 'Hépatite C', 'Commentaire'):
+        if valeur := texte(bilan.get(nom)):
+            resultats.append(f'{nom} · {valeur}')
+    if resultats:
+        paragraphes.append({'intitule': 'Bilan infectieux maternel', 'liste': resultats})
     return paragraphes
 
 
@@ -168,6 +180,7 @@ def prenatal(ctx):
         grossesse = rapport_placenta['clinique'].get('grossesse') or {}
     resultats = []
     risque = grossesse.get('risque_t21')
+    risque_t1 = texte(donnees.get('echo_t1_risque_combine'))
     marqueurs = [f'{label} {nombre(grossesse[cle])} MoM'
                  for cle, label in [('pappa', 'PAPP-A'), ('bhcg', 'β-hCG')]
                  if grossesse.get(cle) not in (None, '')]
@@ -210,8 +223,20 @@ def prenatal(ctx):
             titre = f'Écho {libelle} ({contexte})' if contexte else f'Échographie {libelle}'
             resultats.append({'intitule': titre, 'texte': ' '.join(details), 'espacer': bool(resultats)})
         if n == 't1':
-            resultats += lignes(f'Risque combiné T21 : {risque}' if risque else '',
+            resultats += lignes(f'Risque combiné T1 : {risque_t1}' if risque_t1 else '',
+                                f'Risque combiné T21 : {risque}' if risque else '',
                                 'Marqueurs sériques : ' + ', '.join(marqueurs) if marqueurs else '')
+    date_irm = date_echo(donnees.get('irm_cerebrale_date'))
+    ddg_irm = date_echo(donnees.get('irm_cerebrale_ddg'))
+    sa_irm, jours_irm = (donnees.get(f'irm_cerebrale_{cle}') for cle in ('sa', 'jours'))
+    terme_irm = f'{sa_irm} SA' if sa_irm not in (None, '') else ''
+    if jours_irm not in (None, ''):
+        terme_irm += f' + {jours_irm} j' if terme_irm else f'{jours_irm} j'
+    contexte_irm = ', '.join(filter(None, (date_irm, terme_irm, texte(donnees.get('irm_cerebrale_medecin')))))
+    details_irm = lignes(f'DDG estimée au {ddg_irm}' if ddg_irm else '', donnees.get('irm_cerebrale_commentaire'))
+    if contexte_irm or details_irm:
+        titre = f'IRM cérébrale ({contexte_irm})' if contexte_irm else 'IRM cérébrale'
+        resultats.append({'intitule': titre, 'texte': ' '.join(details_irm), 'espacer': bool(resultats)})
     return resultats + lignes(donnees.get('autres_examens'))
 
 
@@ -271,8 +296,11 @@ def radio(ctx, remarques):
             for cle, cote in [('droite', 'D'), ('gauche', 'G')]:
                 rows.append(mesure(f'{nom} ({cote})', o.get(cle), 'mm'))
     cotes = sq.get('cotes') or {}
-    constats = lignes(sq.get('aspect_general'), sq.get('thorax_forme'), remarques,
+    constats = lignes(sq.get('aspect_general'), *sq.get('signes_generaux', []), sq.get('thorax_forme'),
+                      *cotes.get('aspects', []), remarques,
                       *(f'Côtes : {cotes[cle]} à {cle}' for cle in ('droite', 'gauche') if cotes.get(cle) is not None))
+    descriptions = (texte(rad.get(cle)) for cle in ('description_radio', 'description_radio_libre'))
+    constats[:0] = [d for d in dict.fromkeys(descriptions) if d and d not in constats]
     for cle in ('vertebres', 'aspect_os'):
         doc = sq.get(cle) or {}
         constats.extend(lignes(*(doc.get('aspects') or []), doc.get('remarques')))
@@ -474,14 +502,87 @@ def placenta_bloc(ctx):
     return section
 
 
+def lecture_neuropathologique(ctx, examen):
+    etat = any(fiche.get("examen") == examen and fiche.get("mode") == "anormal"
+               for fiche in ctx.get("parcours_organes", []))
+    lecture = ctx.get("lecture_encephale") or {}
+    return (lecture.get("restitution") or {}) if etat else {}
+
+
+def signes_neuropathologiques(ctx, examen):
+    zone = "contexte" if examen == "fixation" else "lame"
+    return [s for s in lecture_neuropathologique(ctx, examen).get("signes", [])
+            if s.get("zone") == zone]
+
+
+def bloc_lecture_neuropathologique(ctx, examen):
+    doc = lecture_neuropathologique(ctx, examen)
+    lecture = ctx.get("lecture_encephale") or {}
+    commun = lecture.get("restitution") or {}
+    exclus = {p["id"] for p in ctx.get("ecartees", [])}
+    zone = "contexte" if examen == "fixation" else "lame"
+    constats = [texte(l.get("texte")) for l in doc.get(zone, [])
+                if f"encephale:{l.get('signe')}" not in exclus]
+    if examen == "fixation":
+        return bloc("Lecture macroscopique", sous=[
+            bloc("Gestes et constatations systématiques", commun.get("macro_commun", [])),
+            bloc("Contexte hors lame", constats),
+        ])
+    sous = [bloc(l.get("titre"), [texte(l.get("texte"))]) for l in commun.get("lectures", [])]
+    sous.append(bloc("Structures transitoires et repères physiologiques", commun.get("physio", [])))
+    sous.append(bloc("Techniques demandées", commun.get("techniques", [])))
+    termes = [t.get("libelle") for t in doc.get("termes", [])
+              if f"encephale:terme:{t.get('id')}" not in exclus]
+    sous.append(bloc("Termes FOETO attestés", termes))
+    commentaire = texte((lecture.get("grille") or {}).get("libre"))
+    return bloc("Lecture de l’encéphale et de la moelle épinière", [*constats, commentaire], sous)
+
+
+def organes(ctx, examen):
+    exclus = {p['id'] for p in ctx.get('ecartees', [])}
+    for fiche in ctx.get('parcours_organes', []):
+        if fiche['examen'] != examen:
+            continue
+        paragraphes = []
+        parties = {}
+        repris = {(f"remi-{s['id']}", s["etat"]) for s in signes_neuropathologiques(ctx, examen)
+                  if s.get("id") and s.get("etat")} if examen in ("fixation", "neuro_micro") else set()
+        for x in fiche['items']:
+            if (x['id'], x['presence']) in repris:
+                continue
+            if x['presence'] == 'present' and f"org:{fiche['id']}:{x['id']}" in exclus:
+                continue
+            constat = x['libelle']
+            if x.get('nombre'):
+                constat += ' · ' + str(x['mesure'])
+            if x['presence'] == 'absent':
+                constat = 'Noté absent · ' + constat
+            if x['groupe'] and (fiche['mode'] == 'normal' or not x['id'].startswith('remi-')):
+                constat = x['groupe'] + ' — ' + constat
+            if section := x.get('section'):
+                parties.setdefault(section, []).append(constat)
+            else:
+                paragraphes.append(constat)
+        notes = fiche.get('notes', {})
+        sous = [bloc(section, [*parties.get(section, []), texte(notes.get(section))])
+                for section in dict.fromkeys([*fiche.get('sections', []), *parties, *notes])]
+        paragraphes.append(texte(fiche.get('commentaire')))
+        yield bloc(fiche['titre'], paragraphes, sous)
+
+
 def composition(ctx):
     micro = [s for s in ctx['micro']['sections'] if s['champs']]
     neuro_micro = [bloc(s['titre'], lignes(*(champ(c) for c in s['champs']))) for s in micro
                    if s['organe'] in ('cerveau', 'snc') or s['titre'] == 'Système nerveux central']
     vis_micro = [bloc(s['titre'], lignes(*(champ(c) for c in s['champs']))) for s in micro
                  if not (s['organe'] in ('cerveau', 'snc') or s['titre'] == 'Système nerveux central')]
+    vis_micro = [*organes(ctx, 'micro'), *vis_micro]
+    neuro_micro = [*organes(ctx, 'neuro_micro'), bloc_lecture_neuropathologique(ctx, 'neuro_micro'), *neuro_micro]
     for g in ctx['grilles_foetales']:
-        vis_micro.append(grille(g))
+        if g['module'] == 'grille_cerveau_moelle':
+            neuro_micro.append(bloc("Ancienne grille encéphale et moelle", sous=[grille(g)]))
+        else:
+            vis_micro.append(grille(g))
     ne = ctx['neuropath']['etapes']
     zn = []
     for e in ne:
@@ -495,7 +596,7 @@ def composition(ctx):
                          z.get('terme_attendu'))
             if row:
                 zn.append(row)
-    blocs_neuro = []
+    blocs_neuro = [*organes(ctx, 'fixation'), bloc_lecture_neuropathologique(ctx, 'fixation')]
     for e in ne:
         cs = [c for c in e['champs'] if not (c.get('type') in ('number', 'num') or c.get('unite') or c.get('zscore')) and
               not (c.get('id') == 'commentaire' and PLACENTA_COMMENTAIRE.search(texte(c.get('valeur')))) and
@@ -509,16 +610,19 @@ def composition(ctx):
     if isinstance(arterio, dict):
         arterio = arterio.get('compte_rendu') or arterio.get('description') or arterio.get('remarques')
     remarques_radio = texte(rad.get('remarques'))
-    if not arterio and (titre := ARTERIOGRAPHIE.search(remarques_radio)):
-        remarques_radio, arterio = remarques_radio[:titre.start()], remarques_radio[titre.end():]
+    if (rad.get('arteriographie_etat') or not arterio) and (titre := ARTERIOGRAPHIE.search(remarques_radio)):
+        if not rad.get('arteriographie_etat'):
+            arterio = remarques_radio[titre.end():]
+        remarques_radio = remarques_radio[:titre.start()]
     conclusion = ctx['conclusion_clinique']
     return [b for b in (
         bloc('Renseignements cliniques', texte_clinique(ctx), administratif=True),
         bloc('Examens prénataux', prenatal(ctx), administratif=True),
-        radio(ctx, remarques_radio), bloc('Examen artériographique', lignes(arterio)), externe(ctx),
+        radio(ctx, remarques_radio), bloc('Examen artériographique', [texte(arterio)]), externe(ctx),
         bloc('Examen viscéral', sous=[
             bloc('Macroscopie', sous=[
                 bloc('Poids des organes', mesures=z_mesures(ctx['autopsie']['masses'])),
+                *organes(ctx, 'macro'),
                 *trame(vis_macro, ctx.get('normaux_autopsie', ())),
             ]),
             bloc('Microscopie', sous=vis_micro),

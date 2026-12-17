@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 ICI = Path(__file__).resolve().parent
-DEPOT = ICI.parent.parent
+DEPOT = ICI.parent.parent / "modules"
 MACRO = DEPOT / "Macro"
 
 SOURCES = {"GC": "Guihard-Costa AM et al., 2002",

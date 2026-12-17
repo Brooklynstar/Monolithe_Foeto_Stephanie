@@ -26,7 +26,7 @@ hub/app/python/
 hub/app/WPy*/
 
 # étui des grilles, produit par micro/assembler.py
-micro/microscopie.html
+/modules/micro/microscopie.html
 /batterie.py
 hub/biblio/
 signes_*.js
@@ -40,3 +40,9 @@ hub/app/.venv-windows/
 
 # Chemin local facultatif de la base ordinaire (jamais de données dans Git)
 /base_locale.txt
+
+# Éléments locaux hors diffusion
+/Consultation_Remi/
+/Validation_locale/
+.DS_Store
+/*.docx

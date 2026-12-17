@@ -307,7 +307,10 @@ def adapt_administratif(cx, sid, dossier, d):
     for m in d.get("coherence") or []:
         ins(cx, "admin_coherence", saisie_id=sid, dossier=dossier, message=txt(m))
 
-    # Le module administratif renseigne la fiche de synthèse du dossier.
+    # Une réindexation relit aussi les archives. Seule la saisie choisie
+    # comme courante peut renseigner la synthèse, même après restauration.
+    if not cx.execute("SELECT courant FROM saisies WHERE id=?", (sid,)).fetchone()[0]:
+        return
     cx.execute("""UPDATE dossiers SET terme_sa=?, terme_j=?, sexe=?, type_issue=?,
                          date_reception=?, date_examen=?, indication=?
                    WHERE numero=?""",
@@ -383,7 +386,10 @@ def adapt_radio(cx, sid, dossier, d):
         bip_osseux_mm=num(bio.get("bip_osseux_mm")), pc_radio_mm=num(bio.get("pc_radio_mm")),
         hadlock_sa=num(sc.get("hadlock_sa")), adalian_sa=num(sc.get("adalian_sa")),
         remarques=txt(d.get("remarques")))
-    for groupe, liste in (("vertebres", vert.get("aspects")), ("os", os_.get("aspects"))):
+    for groupe, liste in (("general", sq.get("signes_generaux")),
+                          ("cotes", cotes.get("aspects")),
+                          ("vertebres", vert.get("aspects")),
+                          ("os", os_.get("aspects"))):
         for v in liste or []:
             ins(cx, "radio_chips", saisie_id=sid, dossier=dossier, groupe=groupe, valeur=txt(v))
     for nom, o in (bio.get("os_longs") or {}).items():
@@ -573,6 +579,8 @@ def adapt_plat(cx, sid, dossier, d):
 
 # Les grilles de microscopie, telles que leurs fichiers se nomment. Elles
 # comptent pour un seul module attendu — voir SLOT ci-dessous.
+# Les quatre anciens identifiants restent lisibles dans les dossiers et les
+# exports. Aucun formulaire de ces versions ne figure au catalogue Bordeaux.
 MODULES_MICRO_PLACENTA = frozenset({
     "grille_placenta", "grille_placenta_cordon", "grille_placenta_membranes",
     "grille_placenta_parenchyme", "grille_placenta_marges",
@@ -760,21 +768,28 @@ def migrer(cx, dossier_migrations: Path, bavard=True):
     cx.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
                       version INTEGER PRIMARY KEY, nom TEXT NOT NULL,
                       applique_at TEXT NOT NULL DEFAULT (datetime('now')))""")
-    faites = dict(cx.execute("SELECT version, nom FROM schema_migrations").fetchall())
+    faites = dict(cx.execute("SELECT version, nom FROM schema_migrations"))
     scripts = sorted(dossier_migrations.glob("[0-9][0-9][0-9][0-9]_*.sql"))
     if not scripts:
         raise SystemExit(f"aucune migration trouvée dans {dossier_migrations}")
     appliquees = []
     for s in scripts:
         v = int(s.name[:4])
-        # Deux historiques ont publié une migration 0008 différente.
-        # Le nom enregistré permet de reconnaître une macro déjà migrée.
-        if s.name == "0010_macro_refaite.sql" and faites.get(8) == "0008_macro_refaite.sql":
+        # Une ancienne branche utilisait déjà le n° 8. La fusion a alors
+        # inscrit les conclusions au n° 11, désormais réservé au placenta.
+        # Reconnaître les noms sans renuméroter les migrations enregistrées.
+        if s.name in faites.values():
             continue
-        if s.name == "0008_conclusions_cliniques.sql" and faites.get(8) == "0008_macro_refaite.sql":
-            v = 11
+        if s.name == "0010_conservation.sql" and (
+                "0008_macro_refaite.sql" in faites.values() or "0010_macro_refaite.sql" in faites.values()):
+            continue
+        if (s.name, faites.get(v)) in {
+            ("0008_conclusions_cliniques.sql", "0008_macro_refaite.sql"),
+            ("0011_parcours_placenta.sql", "0008_conclusions_cliniques.sql"),
+        }:
+            v = 10
         if v in faites:
-            continue
+            raise SystemExit(f"Migration {v} déjà occupée par {faites[v]} au lieu de {s.name}.")
         # Le script et sa ligne de version partent dans la même transaction :
         # un plantage au milieu laisse la base telle qu'avant, jamais à
         # moitié migrée avec une version non enregistrée (ce qui ferait
@@ -860,16 +875,6 @@ def sans_base64(d: dict) -> dict:
     return out
 
 
-def instant_export(valeur):
-    if not valeur:
-        return None
-    try:
-        instant = dt.datetime.fromisoformat(valeur.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return instant if instant.tzinfo is not None else instant.replace(tzinfo=dt.timezone.utc)
-
-
 def ingerer(cx, racine: Path, brut: bytes, nom: str, provenance="telephone", dry=False,
             archive_rel=None):
     """Ingère un document JSON déjà en mémoire. Renvoie (etat, message, saisie_id).
@@ -921,33 +926,18 @@ def ingerer(cx, racine: Path, brut: bytes, nom: str, provenance="telephone", dry
         raise Refus('Le dossier a été créé entre-temps dans un autre parcours.')
     if configuration and module in FORMULAIRES_PLACENTAIRES and configuration != configuration_placentaire(module, d):
         raise Refus('La configuration placentaire de la saisie diffère de celle du dossier.')
-    # Le téléphone exporte parfois deux fois (« x.json », « x (1).json »), et les
-    # fichiers n'arrivent pas dans l'ordre : c'est la date d'export qui décide. Le
-    # poste, lui, enregistre en direct — une horloge en retard ne doit pas l'écarter.
-    courante = cx.execute("SELECT id, schema_version, exported_at, donnees_json FROM saisies "
-                          "WHERE dossier=? AND module=? AND courant=1", (dossier, module)).fetchone()
-    exporte = txt(d.get("exported_at"))
-    instant = instant_export(exporte)
-    instant_courant = instant_export(courante["exported_at"]) if courante else None
-    retard = (provenance == "telephone" and instant is not None and instant_courant is not None
-              and instant < instant_courant)
-    if not retard:
-        cx.execute("UPDATE saisies SET courant=0 WHERE dossier=? AND module=?", (dossier, module))
-        if type_examen == TYPE_PLACENTA_ISOLE and module in FORMULAIRES_PLACENTAIRES:
-            cx.execute("UPDATE dossiers SET placenta_actif=? WHERE numero=?", (module, dossier))
+    cx.execute("UPDATE saisies SET courant=0 WHERE dossier=? AND module=?", (dossier, module))
+    if type_examen == TYPE_PLACENTA_ISOLE and module in FORMULAIRES_PLACENTAIRES:
+        cx.execute("UPDATE dossiers SET placenta_actif=? WHERE numero=?", (module, dossier))
     sid = ins(cx, "saisies",
               dossier=dossier, module=module,
               schema_version=d["schema_version"], module_version=d["module_version"],
-              operateur=txt(d.get("operateur")), exported_at=exporte,
+              operateur=txt(d.get("operateur")), exported_at=txt(d.get("exported_at")),
               fichier=nom, archive=rel_archive, sha256=empreinte,
-              octets=len(brut), courant=0 if retard else 1, provenance=provenance,
+              octets=len(brut), courant=1, provenance=provenance,
               donnees_json=json.dumps(sans_base64(d), ensure_ascii=False))
 
     indexer(cx, sid, dossier, module, d["schema_version"], d)
-    if retard:   # la fiche du dossier (terme, sexe…) reste celle de la saisie courante
-        vieux = json.loads(courante["donnees_json"] or "{}")
-        if vieux and (module, courante["schema_version"]) in ADAPTATEURS:
-            indexer(cx, courante["id"], dossier, module, courante["schema_version"], vieux)
 
     n_photos = ecrire_photos(cx, racine, sid, dossier, module, d)
     majuscule_statut(cx, dossier)
@@ -960,8 +950,6 @@ def ingerer(cx, racine: Path, brut: bytes, nom: str, provenance="telephone", dry
     msg = f"{module} v{d['module_version']} → {dossier}" + (f", {n_photos} cliché(s)" if n_photos else "")
     if d.get("_avertissement_nom"):
         msg += f" [{d['_avertissement_nom']}]"
-    if retard:
-        msg += f" [plus ancien que la saisie courante, exportée le {courante['exported_at'][:16]} : rangé à l'historique]"
     return "info", msg, sid
 
 
@@ -1087,7 +1075,7 @@ def reindexer(cx, bavard=True):
     ajoute une colonne à un module.
     """
     lignes = cx.execute("""SELECT id, dossier, module, schema_version, donnees_json
-                             FROM saisies ORDER BY courant, id""").fetchall()   # les courantes écrivent la fiche en dernier
+                             FROM saisies ORDER BY id""").fetchall()
     faites = sans_adaptateur = sans_document = 0
     for r in lignes:
         try:

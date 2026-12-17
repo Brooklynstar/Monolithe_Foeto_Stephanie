@@ -40,6 +40,8 @@ import io
 import json
 import re
 import shutil
+import signal
+import socket
 import sqlite3
 import sys
 import traceback
@@ -70,7 +72,7 @@ from ingest import (ADAPTATEURS, MODULES_FACULTATIFS, MODULES_MICRO,
 
 ICI = Path(__file__).resolve().parent      # hub/app — le code, la page, web/, gabarits/, migrations/
 HUB = ICI.parent                            # hub/     — la base et les dossiers de travail
-DEPOT = HUB.parent                          # contient admin/, Macro/, Radio/, micro/
+DEPOT = HUB.parent                          # racine du projet Bordeaux
 
 # Les modules du dépôt, par emplacement. Le slug est le nom de fichier sans
 # extension et correspond au champ `module` de l'enveloppe JSON — c'est ce qui
@@ -143,11 +145,12 @@ def modules_disponibles(depot: Path = None):
     out = {}
     depot = depot or DEPOT
     for rep in DOSSIERS_MODULES:
-        d = depot / rep
+        d = depot / "modules" / rep
         if not d.is_dir():
             continue
         for f in sorted(d.glob("*.html")):
-            if SLUG_OK.match(f.stem):
+            # Les anciennes saisies restent lisibles via l’API dédiée.
+            if SLUG_OK.match(f.stem) and f.stem != "grille_cerveau_moelle":
                 out[f.stem] = _lire_module(f, rep)
     return out
 
@@ -235,8 +238,8 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
     @app.get("/bamara_fichier.user.js")
     def bamara_userscript():
         """Le script de pré-remplissage, servi pour l'installer dans Tampermonkey.
-        Il vit dans BAMARA/ à la racine du dépôt et ne connaît pas le hub."""
-        return send_file(DEPOT / "BAMARA" / "bamara_fichier.user.js",
+        Il vit dans modules/BAMARA/ et ne connaît pas le hub."""
+        return send_file(depot / "modules" / "BAMARA" / "bamara_fichier.user.js",
                          mimetype="application/javascript")
 
     # ── Biblio : le paquet data_hub ────────────────────────────────────────
@@ -398,7 +401,7 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
 
     @app.put("/api/dossiers/<numero>")
     def api_maj_dossier(numero):
-        """Statut, remarques, opérateur assigné, macro refaite — les seuls champs qui ne
+        """Statut, remarques, opérateur assigné — les seuls champs qui ne
         viennent pas d'un module. Une constatation ne se corrige pas ici."""
         if not DOSSIER_OK.match(numero):
             return erreur("numéro de dossier inutilisable (lettres, chiffres, . _ -)")
@@ -412,9 +415,7 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
             champs.append("clos_at = ?")
             valeurs.append(ingest.dt.datetime.now().isoformat(timespec="seconds")
                            if corps["statut"] == "clos" else None)
-        if corps.get("macro_refaite") not in (None, "", "fixee"):
-            return erreur("signalement de macro inconnu")
-        for c in ("remarques", "assigne_a", "macro_refaite"):
+        for c in ("remarques", "assigne_a"):
             if c in corps:
                 champs.append(f"{c} = ?")
                 valeurs.append((corps[c] or "").strip() or None)
@@ -453,10 +454,12 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
                 'SELECT gabarit,gabarit_version,texte,operateur,format FROM comptes_rendus WHERE dossier=? ORDER BY id', (numero,))]
             paquet = {'type': 'monolithe_dossier', 'version': 1, 'dossier': numero,
                       'nom': d['remarques'], 'operateur': d['assigne_a'],
-                      'macro_refaite': d['macro_refaite'],
                       'type_examen': d['type_examen'], 'placenta_actif': d['placenta_actif'],
                       'configuration_placenta': d['configuration_placenta'],
                       'saisies': docs, 'comptes_rendus': rapports}
+            # Conserver la métadonnée historique des dossiers existants.
+            if d['macro_refaite'] is not None:
+                paquet['macro_refaite'] = d['macro_refaite']
             reponse = jsonify(paquet)
             reponse.headers['Content-Disposition'] = f'attachment; filename="{numero}.json"'
             return reponse
@@ -839,6 +842,32 @@ def creer_app(racine: Path, depot: Path = None, hotes=None):
             source = Path(mods["placenta_gemellaire"]["chemin"])
         html = source.read_text(encoding="utf-8")
         greffe = '<script src="/liaison.js"></script>\n</body>'
+        if slug in ("autopsie", "micro", "neuropath"):
+            web = ICI / "web"
+            catalogue = json.loads((web / "organes.json").read_text(encoding="utf-8"))
+            fiches = json.dumps(catalogue[slug], ensure_ascii=False).replace("<", r"\u003c")
+            source_js = (web / "organes.js").read_text(encoding="utf-8")
+            if slug == "neuropath":
+                dossier_neuro = web / "neuropathologie"
+                grille = (dossier_neuro / "grille_cerveau_moelle_v2.html").read_text(encoding="utf-8")
+                # Le document n'est livré que dans le srcdoc de sa page hôte.
+                grille = grille.replace(r"var HOTE = /[?&]hote=1\b/.test(location.search) && window.parent !== window,",
+                                        "var HOTE = window.parent !== window,", 1)
+                styles = (dossier_neuro / "organisation.css").read_text(encoding="utf-8")
+                grille = grille.replace("</head>", f"<style>{styles}</style></head>", 1)
+                pont = (dossier_neuro / "grille-hote.js").read_text(encoding="utf-8")
+                grille = grille.replace("</body>", f"<script>{pont}</script></body>", 1)
+                document = json.dumps(grille, ensure_ascii=False).replace("<", r"\u003c")
+                source_js = (dossier_neuro / "parcours-neuropathologie.js").read_text(encoding="utf-8")
+                ouverture = (f"window.lectureEncephale=parcoursNeuropathologie({document},{fiches});"
+                             "window.parcours=lectureEncephale.parcours;"
+                             "parcours.ouvrir(Boolean(dossier));"
+                             "lectureEncephale.appliquer({lecture_encephale:lectureHorsHub});"
+                             "parcours.appliquer(parcoursHorsHub);")
+            else:
+                ouverture = (f"window.parcours=parcoursBordeaux({fiches});"
+                             "parcours.appliquer(parcoursHorsHub);parcours.ouvrir(Boolean(dossier));")
+            greffe = f"<script>{source_js}\n{ouverture}</script>" + greffe
         # La DERNIÈRE balise fermante, pas la première : un module peut porter
         # d'autres documents dans son corps — l'étui de microscopie embarque
         # dix-sept grilles entières, chacune avec la sienne. Greffer sur la
@@ -1386,23 +1415,7 @@ def _priorite(p: Path):
     return len(ORDRE_MODULES)
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Serveur local du hub fœtopathologie.")
-    ap.add_argument("--base", type=Path, default=HUB, help="racine du hub (données)")
-    ap.add_argument("--depot", type=Path, default=DEPOT,
-                    help="dépôt des modules HTML (défaut : le dossier parent du hub)")
-    ap.add_argument("--port", type=int, default=5005)
-    ap.add_argument("--host", default="127.0.0.1",
-                    help="ne changer qu'en connaissance de cause : il n'y a pas d'authentification")
-    ap.add_argument("--debug", action="store_true")
-    ap.add_argument("--ouvrir-navigateur", action="store_true",
-                    help="ouvrir la page une fois le serveur prêt (lanceur macOS)")
-    args = ap.parse_args()
-    if args.ouvrir_navigateur and (args.debug or args.host != "127.0.0.1"):
-        ap.error("--ouvrir-navigateur demande 127.0.0.1 et le mode sans --debug")
-
-    racine = args.base.resolve()
-    depot = args.depot.resolve()
+def initialiser_base(racine, depot):
     racine.mkdir(parents=True, exist_ok=True)
     arborescence(racine)
 
@@ -1428,28 +1441,96 @@ def main():
     print(f"Pillow   : {'oui' if ingest.PILLOW else 'non — vignettes désactivées'}")
     print(f"modules  : {len(mods)} servis" +
           (f" ({sum(1 for m in mods.values() if m['ingerable'])} ingérables)" if mods else ""))
+
+
+def main():
+    from werkzeug.serving import WSGIRequestHandler, make_server
+
+    ap = argparse.ArgumentParser(description="Serveur local du hub fœtopathologie.")
+    ap.add_argument("--base", type=Path, default=HUB, help="racine du hub (données)")
+    ap.add_argument("--depot", type=Path, default=DEPOT,
+                    help="dépôt des modules HTML (défaut : le dossier parent du hub)")
+    ap.add_argument("--port", type=int, default=5005)
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="ne changer qu'en connaissance de cause : il n'y a pas d'authentification")
+    ap.add_argument("--debug", action="store_true", help="diagnostics Flask sans rechargement automatique")
+    ap.add_argument("--ouvrir-navigateur", action="store_true",
+                    help="ouvrir la page une fois le serveur prêt (lanceur macOS)")
+    args = ap.parse_args()
+    if args.ouvrir_navigateur and (args.debug or args.host != "127.0.0.1"):
+        ap.error("--ouvrir-navigateur demande 127.0.0.1 et le mode sans --debug")
+
+    racine = args.base.resolve()
+    depot = args.depot.resolve()
     if args.host != "127.0.0.1":
         print("ATTENTION: écoute hors boucle locale, sans authentification.")
-    print(f"\n  http://{args.host}:{args.port}\n")
 
     app = creer_app(racine, depot, hotes=[args.host])
-    if args.ouvrir_navigateur:
-        import webbrowser
-        from werkzeug.serving import make_server
+    app.debug = args.debug
+    application = app
+    if args.debug:
+        from werkzeug.debug import DebuggedApplication
+        application = DebuggedApplication(app, evalex=True)
 
-        # make_server réserve le port et écoute avant d'ouvrir le navigateur.
-        # Si le port est occupé, il échoue sans ouvrir une autre application.
-        with make_server(args.host, args.port, app, threaded=False) as serveur:
-            url = f"http://127.0.0.1:{serveur.server_port}/"
+    arret = False
+    connexion = None
+
+    class RequeteLocale(WSGIRequestHandler):
+        def handle(self):
+            nonlocal connexion
+            connexion = self.connection
+            try:
+                if not arret:
+                    super().handle()
+            finally:
+                connexion = None
+
+    def demander_arret(_signal, _cadre):
+        nonlocal arret
+        arret = True
+        if connexion is not None:
+            # Interrompre la lecture d'un envoi inachevé. Une opération
+            # déjà engagée par le hub peut finir et écrire sa réponse.
+            try:
+                connexion.shutdown(socket.SHUT_RD)
+            except OSError:
+                pass
+
+    # La réservation est celle du véritable serveur, avant toute écriture
+    # dans la base. Un second lancement échoue sans arrêter l'occupant.
+    try:
+        serveur = make_server(args.host, args.port, application, threaded=False,
+                              request_handler=RequeteLocale)
+    except SystemExit:
+        sys.stderr.write(
+            "Lancement interrompu. Si cette instance tourne déjà, l’arrêter depuis "
+            "la fenêtre qui l’a lancée avant de la relancer.\n"
+        )
+        raise
+
+    with serveur:
+        for nom in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
+            sig = getattr(signal, nom, None)
+            if sig is not None:
+                signal.signal(sig, demander_arret)
+        initialiser_base(racine, depot)
+        if arret:
+            return
+
+        hote_url = f"[{args.host}]" if ":" in args.host else args.host
+        url = f"http://{hote_url}:{serveur.server_port}/"
+        print(f"\n  {url}\n")
+        print("Pour arrêter Monolithe, faire Ctrl+C dans cette fenêtre. "
+              "Fermer la page du navigateur laisse le serveur en service.", flush=True)
+        if args.ouvrir_navigateur:
+            import webbrowser
             if not webbrowser.open(url):
                 print(f"Navigateur non ouvert automatiquement : ouvrir {url}")
-            print("Pour arrêter le hub : Ctrl+C dans cette fenêtre.")
-            try:
-                serveur.serve_forever()
-            except KeyboardInterrupt:
-                pass
-    else:
-        app.run(host=args.host, port=args.port, debug=args.debug, threaded=False)
+
+        # Au repos, le délai permet de constater l'arrêt.
+        serveur.timeout = 0.25
+        while not arret:
+            serveur.handle_request()
 
 
 if __name__ == "__main__":

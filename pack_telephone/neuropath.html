@@ -611,6 +611,7 @@ function champHTML(c){
 
 /* ── Verrou ───────────────────────────────────────────────────────────────── */
 function verrouiller(ouvert){
+  window.parcours?.ouvrir(ouvert);
   ETAPES.forEach(function(e){ $("sec_" + e.id).classList.toggle("off", !ouvert); });
   $("secContexte").classList.toggle("off", !ouvert);
   $("secSortie").classList.toggle("off", !ouvert);
@@ -962,7 +963,10 @@ function zsObjet(c, v){
   return o;
 }
 function collecter(){
+  var lecture = window.lectureEncephale ? window.lectureEncephale.collecter() : lectureHorsHub;
   return {
+    parcours_organes: window.parcours?.collecter() ?? parcoursHorsHub,
+    ...(lecture ? {lecture_encephale:lecture} : {}),
     schema_version: SCHEMA,
     module: MODULE,
     module_version: VERSION,
@@ -980,7 +984,10 @@ function collecter(){
     })
   };
 }
+var parcoursHorsHub = [], lectureHorsHub = null;
 function appliquer(o){
+  parcoursHorsHub=o.parcours_organes || [];
+  lectureHorsHub=o.lecture_encephale || null;
   if (o.terme_sa != null) $("sa").value = o.terme_sa;
   if (o.terme_jours != null) $("saj").value = o.terme_jours;
   (o.etapes || []).forEach(function(e){
@@ -994,10 +1001,16 @@ function appliquer(o){
   (o.cliches_libres || []).forEach(function(c){
     libres[c.key] = { l: c.label, etape: c.etape };
   });
+  window.lectureEncephale?.appliquer(o);
+  window.parcours?.appliquer(parcoursHorsHub);
   majTousZ();
   rendreCliches();
 }
 function vider(){
+  parcoursHorsHub=[];
+  lectureHorsHub=null;
+  window.lectureEncephale?.appliquer();
+  window.parcours?.appliquer();
   ETAPES.forEach(function(e){ e.champs.forEach(function(c){ ecrire(c, c.t === "chips" ? [] : null); }); });
   $("sa").value = ""; $("saj").value = "";
   Object.keys(urls).forEach(function(k){ URL.revokeObjectURL(urls[k]); });

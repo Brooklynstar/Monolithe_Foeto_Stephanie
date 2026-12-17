@@ -146,6 +146,10 @@ table.os .zc.out{color:var(--amber)} table.os .zc.far{color:var(--alert)}
 .hpo .h{font-family:var(--mono);font-size:11px;letter-spacing:.04em;padding:3px 6px;
         border:1px solid var(--rule);border-radius:2px;background:var(--paper);color:var(--ink-soft)}
 .hpo .h b{color:var(--drape);font-weight:600}
+.radio-option{display:flex;align-items:baseline;gap:8px;margin:9px 0;letter-spacing:normal;text-transform:none;font-family:inherit;font-size:inherit;color:inherit}
+.radio-option input{width:auto;flex-shrink:0}
+#choix_arteriographie{border:1px solid var(--rule);padding:10px;margin-bottom:12px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -195,10 +199,17 @@ table.os .zc.out{color:var(--amber)} table.os .zc.far{color:var(--alert)}
   <h2><span class="n">03</span>Squelette</h2>
 
   <div class="bloc">
+    <label class="radio-option"><input type="checkbox" id="aspect_normal"> Aspect normal</label>
+    <p id="apercu_radio_normal" style="white-space:pre-line" hidden></p>
     <label for="aspect_general">Aspect général</label>
+    <div class="chips" id="ch_general" data-champ="general" data-multi="1"></div>
     <textarea id="aspect_general" rows="3" placeholder="Aspect général du squelette…"></textarea>
   </div>
 
+  <div class="bloc">
+    <label>Côtes</label>
+    <div class="chips" id="ch_cotes" data-champ="cotes" data-multi="1"></div>
+  </div>
   <div class="bloc row">
     <div class="field">
       <label for="cotes_d">Côtes — droite</label>
@@ -226,6 +237,10 @@ table.os .zc.out{color:var(--amber)} table.os .zc.far{color:var(--alert)}
     <div class="chips" id="ch_os" data-champ="os" data-multi="1"></div>
     <textarea id="os_rem" rows="2" placeholder="Localisation des fractures, détails…" style="margin-top:8px"></textarea>
   </div>
+  <div class="bloc">
+    <label for="description_radio">Description radiographique complémentaire</label>
+    <textarea id="description_radio" rows="3"></textarea>
+  </div>
 </section>
 
 <!-- 04 — Biométries osseuses -->
@@ -249,12 +264,12 @@ table.os .zc.out{color:var(--amber)} table.os .zc.far{color:var(--alert)}
   </div>
   <div style="overflow-x:auto">
     <table class="os">
-      <thead><tr><th>Os</th><th>Droite</th><th>Gauche</th><th>Moy.</th><th>P50</th><th>Z Chitty</th></tr></thead>
+      <thead><tr><th>Os</th><th>Moyenne</th><th>Droit</th><th>Gauche</th><th>P50</th><th>Z Chitty</th></tr></thead>
       <tbody id="osBody"></tbody>
     </table>
   </div>
   <div id="osFix"></div>
-  <p class="hint">Mesures en millimètres. Écart-type Chitty calculé sur la moyenne droite/gauche.</p>
+  <p class="hint">Mesures en millimètres. Saisir la moyenne seule ou les deux côtés. Effacer les deux côtés pour reprendre la saisie directe.</p>
 </section>
 
 <!-- 05 — Scores staturaux -->
@@ -290,7 +305,24 @@ table.os .zc.out{color:var(--amber)} table.os .zc.far{color:var(--alert)}
 
 <!-- 07 — Remarques -->
 <section id="secRem" class="off">
-  <h2><span class="n">07</span>Remarques</h2>
+  <h2><span class="n">07</span>Artériographie et remarques</h2>
+  <fieldset id="choix_arteriographie">
+    <legend>Artériographie</legend>
+    <label class="radio-option"><input type="radio" name="arteriographie_etat" value="interpretable"> Opacification artérielle réalisée et interprétable</label>
+    <label class="radio-option"><input type="radio" name="arteriographie_etat" value="ininterpretable"> Opacification artérielle réalisée mais ininterprétable en raison d’artefacts</label>
+    <label class="radio-option"><input type="radio" name="arteriographie_etat" value="non_realisee"> Opacification artérielle non réalisée</label>
+    <button type="button" id="effacer_arteriographie" hidden>Effacer le choix</button>
+    <p id="apercu_arteriographie" hidden></p>
+    <div id="note_artefacts" hidden>
+      <label for="arteriographie_note">Précisions pour le compte rendu</label>
+      <textarea id="arteriographie_note" rows="3"></textarea>
+    </div>
+    <div id="ancienne_arteriographie" hidden>
+      <label for="arteriographie">Ancienne description conservée</label>
+      <textarea id="arteriographie" rows="4"></textarea>
+    </div>
+  </fieldset>
+  <label for="remarques">Remarques</label>
   <textarea id="remarques" rows="4" placeholder="Remarques complémentaires sur l'imagerie…"></textarea>
 </section>
 
@@ -433,6 +465,8 @@ var OS = [
 
 /* ── Chips ────────────────────────────────────────────────────────────────── */
 var CHIPS = {
+  general:   [],
+  cotes:     [],
   thorax:    ["Normal", "En tonneau", "Étroit", "Asymétrique"],
   vertebres: ["Normales", "Fentes", "Hémivertèbres", "Anomalie de segmentation"],
   os:        ["Normal", "Déminéralisés", "Fractures", "Bandes claires métaphysaires", "Incurvés"]
@@ -489,6 +523,28 @@ var HPO_MOTS = [
   { m:["iliaques petits","os iliaques"], code:"HP:0003312", fr:"Os iliaques anormaux" },
   { m:["maturation avancee","avance osseuse"], code:"HP:0005257", fr:"Maturation squelettique avancée" }
 ];
+// Libellés du vocabulaire radiologique déjà associé à HPO dans la grille.
+const CODES_PAR_RUBRIQUE = {
+  general: ["HP:0002983", "HP:0003026", "HP:0001161", "HP:0001159", "HP:0001156",
+            "HP:0002676", "HP:0002804", "HP:0001762", "HP:0002999", "HP:0001371", "HP:0001382"],
+  cotes: ["HP:0000772"],
+  thorax: ["HP:0000767"],
+  vertebres: ["HP:0000926", "HP:0002827", "HP:0002650"],
+  os: ["HP:0002973", "HP:0011001", "HP:0002645", "HP:0002652", "HP:0000689",
+       "HP:0000885", "HP:0003312", "HP:0005257"]
+};
+for (const [rubrique, codes] of Object.entries(CODES_PAR_RUBRIQUE)) {
+  HPO_CHIPS[rubrique] ??= {};
+  for (const code of codes) {
+    const {fr} = HPO_MOTS.find(entree => entree.code === code);
+    CHIPS[rubrique].push(fr);
+    HPO_CHIPS[rubrique][fr] = {code, fr};
+  }
+}
+for (const libelle of ["Côtes surnuméraires", "Côtes absentes"]) {
+  CHIPS.cotes.push(libelle);
+  HPO_CHIPS.cotes[libelle] = HPO_CHIPS.cotes["Anomalie costale"];
+}
 var HPO_MICROMELIE = { code:"HP:0002983", fr:"Micromélie" };
 
 /* ── Utilitaires ──────────────────────────────────────────────────────────── */
@@ -518,9 +574,20 @@ function zscore(v, m, sd){
 }
 function moyenne(d, g){
   if (isFinite(d) && isFinite(g)) return (d + g) / 2;
-  if (isFinite(d)) return d;
-  if (isFinite(g)) return g;
   return null;
+}
+function moyenneOs(k,d,g){
+  const el=$(k+"_moy");
+  if(isFinite(d) || isFinite(g)){
+    const m=moyenne(d,g);
+    el.readOnly=true;
+    el.value=m==null ? "" : +m.toFixed(5);
+    el.placeholder=m==null ? "En attente" : "—";
+    return m;
+  }
+  if(el.readOnly){ el.value=""; el.readOnly=false; el.placeholder="—"; }
+  const v=num(k+"_moy");
+  return isFinite(v) ? v : null;
 }
 
 /* ── Suspicion d'erreur d'unité ───────────────────────────────────────────────
@@ -580,16 +647,14 @@ var dossier = "";
 /* ── Construction ─────────────────────────────────────────────────────────── */
 (function batir(){
   Object.keys(CHIPS).forEach(function(champ){
-    $("ch_" + champ).innerHTML = CHIPS[champ].map(function(v){
-      return '<button type="button" class="chip" aria-pressed="false" data-v="' + esc(v) + '">' + esc(v) + '</button>';
-    }).join("");
+    $("ch_" + champ).innerHTML = CHIPS[champ].map(chipRadio).join("");
   });
   $("osBody").innerHTML = OS.map(function(o){
     return '<tr>' +
       '<td>' + esc(o.l) + '</td>' +
+      '<td><input type="number" id="' + o.k + '_moy" min="0" step="any" inputmode="decimal" placeholder="—" data-os="1"></td>' +
       '<td><input type="number" id="' + o.k + '_d" min="0" step="0.1" inputmode="decimal" placeholder="—" data-os="1"></td>' +
       '<td><input type="number" id="' + o.k + '_g" min="0" step="0.1" inputmode="decimal" placeholder="—" data-os="1"></td>' +
-      '<td class="res" id="' + o.k + '_moy">—</td>' +
       '<td class="res" id="' + o.k + '_p50">—</td>' +
       '<td class="zc"  id="' + o.k + '_z">—</td>' +
     '</tr>';
@@ -610,8 +675,13 @@ function chipsDe(champ){
     return b.getAttribute("aria-pressed") === "true";
   }).map(function(b){ return b.dataset.v; });
 }
+function chipRadio(v){
+  return '<button type="button" class="chip" aria-pressed="false" data-v="' + esc(v) + '">' + esc(v) + '</button>';
+}
 function poserChips(champ, vals){
-  Array.prototype.forEach.call($("ch_" + champ).children, function(b){
+  const groupe = $("ch_" + champ);
+  groupe.innerHTML = [...new Set([...CHIPS[champ], ...(vals || [])])].map(chipRadio).join("");
+  Array.prototype.forEach.call(groupe.children, function(b){
     b.setAttribute("aria-pressed", (vals || []).indexOf(b.dataset.v) >= 0 ? "true" : "false");
   });
 }
@@ -672,12 +742,12 @@ function codesHpo(osLongs){
 function osLongsDe(){
   var sa = num("terme_sa"), ref = chittyRow(sa), out = {};
   OS.forEach(function(o){
-    var d = num(o.k + "_d"), g = num(o.k + "_g"), moy = moyenne(d, g), z = null;
+    var d = num(o.k + "_d"), g = num(o.k + "_g"), moy = moyenneOs(o.k,d,g), z = null;
     if (moy !== null && ref && ref[o.k]) z = zscore(moy, ref[o.k].p, ref[o.k].sd);
     out[o.k] = {
       droite:  isFinite(d) ? d : null,
       gauche:  isFinite(g) ? g : null,
-      moyenne: moy !== null ? +moy.toFixed(1) : null,
+      moyenne: moy !== null ? +moy.toFixed(5) : null,
       zscore_chitty: z !== null ? +z.toFixed(2) : null
     };
   });
@@ -687,9 +757,8 @@ function recalculer(){
   var sa = num("terme_sa"), ref = chittyRow(sa), faits = 0, fixes = [];
 
   OS.forEach(function(o){
-    var d = num(o.k + "_d"), g = num(o.k + "_g"), moy = moyenne(d, g);
+    var d = num(o.k + "_d"), g = num(o.k + "_g"), moy = moyenneOs(o.k,d,g);
     if (moy !== null) faits++;
-    $(o.k + "_moy").textContent = moy !== null ? moy.toFixed(1) : "—";
     var r = ref && ref[o.k] ? ref[o.k] : null;
     $(o.k + "_p50").textContent = r ? r.p.toFixed(1) : "—";
     var zEl = $(o.k + "_z");
@@ -708,7 +777,7 @@ function recalculer(){
   $("osFix").innerHTML = fixes.join("");
   $("tOs").textContent = faits + "/" + OS.length;
 
-  var femur = moyenne(num("Femur_d"), num("Femur_g"));
+  var femur = moyenneOs("Femur",num("Femur_d"), num("Femur_g"));
   var bip = num("bip_osseux"), pc = num("pc_radio");
   $("sc_hadlock").textContent = (isFinite(bip) && isFinite(pc) && femur !== null)
     ? (11.38 + 0.07 * (pc/10) * (femur/10) + 0.98 * (bip/10)).toFixed(1) : "—";
@@ -744,6 +813,48 @@ function verrouiller(ouvert){
 /* ── Collecte / restitution ───────────────────────────────────────────────────
    Les clés reprennent celles de collectData() du hub pour que les deux voies
    s'ingèrent avec le même code. */
+const textesRadio = {"description_radio": "L'examen radiographique sans préparation, de face et de profil ne montre pas d’anomalie du développement squelettique, de la croissance et de la maturation osseuse. On retrouve :\n- douze paires de côtes morphologiquement normales,\n- absence d’anomalie de la segmentation vertébrale,\n- ceintures scapulaire et pelvienne sans particularité,\n- absence d’image évocatrice de chondrodysplasie,\n- absence de calcification anormale,\n- maturation osseuse en rapport avec le terme,\n- os longs symétriques,\n- os propres du nez et canaux semi-circulaires présents,\n- absence de brachymésophalangie des 5èmes doigts", "arteriographie": "L'opacification artérielle, par cathétérisme d'une artère ombilicale et injection de produit de contraste, est gênée par la présence de nombreux caillots développés en post-mortem. On n'observe cependant pas d'anomalie apparente des réseaux artériels systémique et pulmonaire."};
+textesRadio.non_realisee = "L’opacification artérielle n’a pas pu être réalisée.";
+function etatArteriographie(){
+  return document.querySelector("[name=arteriographie_etat]:checked")?.value || null;
+}
+function texteArteriographie(){
+  switch (etatArteriographie()){
+    case "interpretable": return textesRadio.arteriographie;
+    case "ininterpretable": return txt("arteriographie_note");
+    case "non_realisee": return textesRadio.non_realisee;
+    default: return txt("arteriographie");
+  }
+}
+function afficherArteriographie(){
+  const choix = etatArteriographie();
+  $("effacer_arteriographie").hidden = !choix;
+  $("note_artefacts").hidden = choix !== "ininterpretable";
+  $("ancienne_arteriographie").hidden = !$("arteriographie").value.trim();
+  $("apercu_arteriographie").hidden = !choix || choix === "ininterpretable";
+  $("apercu_arteriographie").textContent = texteArteriographie() || "";
+}
+function poserArteriographie(o){
+  const ancien = o.arteriographie || o.arteriographique;
+  const texte = typeof ancien === "string" ? ancien : (ancien?.compte_rendu || ancien?.description || ancien?.remarques || "");
+  const choix = o.arteriographie_etat || (!o.arteriographie_historique && texte === textesRadio.arteriographie ? "interpretable" :
+    !o.arteriographie_historique && texte === textesRadio.non_realisee ? "non_realisee" : null);
+  $("arteriographie").value = o.arteriographie_historique || (choix ? "" : texte);
+  $("arteriographie_note").value = o.arteriographie_note || (choix === "ininterpretable" ? texte : "");
+  for (const radio of document.querySelectorAll("[name=arteriographie_etat]")) radio.checked = radio.value === choix;
+  afficherArteriographie();
+}
+function afficherAspectNormal(){
+  $("apercu_radio_normal").hidden = !$("aspect_normal").checked;
+  $("apercu_radio_normal").textContent = textesRadio.description_radio;
+}
+$("aspect_normal").onchange = () => { afficherAspectNormal(); enregistrer(); };
+$("choix_arteriographie").onchange = () => { afficherArteriographie(); enregistrer(); };
+$("effacer_arteriographie").onclick = () => {
+  const courant = document.querySelector("[name=arteriographie_etat]:checked");
+  if (courant) courant.checked = false;
+  afficherArteriographie(); enregistrer();
+};
 function collecter(){
   var sa = num("terme_sa"), j = num("terme_j");
   var osLongs = osLongsDe();
@@ -758,8 +869,10 @@ function collecter(){
     terme: { sa: isFinite(sa) ? sa : null, jours: isFinite(j) ? j : 0 },
     squelette: {
       aspect_general: txt("aspect_general"),
+      signes_generaux: chipsDe("general"),
       cotes: { droite: isFinite(num("cotes_d")) ? num("cotes_d") : null,
-               gauche: isFinite(num("cotes_g")) ? num("cotes_g") : null },
+               gauche: isFinite(num("cotes_g")) ? num("cotes_g") : null,
+               aspects: chipsDe("cotes") },
       thorax_forme: chipsDe("thorax")[0] || null,
       vertebres: { aspects: chipsDe("vertebres"), remarques: txt("vertebres_rem") },
       aspect_os: { aspects: chipsDe("os"),        remarques: txt("os_rem") }
@@ -775,6 +888,13 @@ function collecter(){
       adalian_sa: femur != null ? +(0.434 * femur + 6.93).toFixed(1) : null
     },
     maturation_osseuse: maturationDe(),
+    aspect_normal: $("aspect_normal").checked,
+    description_radio: $("aspect_normal").checked ? textesRadio.description_radio : txt("description_radio"),
+    description_radio_libre: $("aspect_normal").checked ? txt("description_radio") : null,
+    arteriographie_etat: etatArteriographie(),
+    arteriographie: texteArteriographie(),
+    arteriographie_note: txt("arteriographie_note"),
+    arteriographie_historique: txt("arteriographie"),
     remarques: txt("remarques"),
     hpo: codesHpo(osLongs)
   };
@@ -784,11 +904,18 @@ function appliquer(o){
     $("terme_sa").value = o.terme.sa != null ? o.terme.sa : "";
     $("terme_j").value  = o.terme.jours ? o.terme.jours : "";
   }
+  $("aspect_normal").checked = o.aspect_normal ?? (o.description_radio === textesRadio.description_radio);
+  $("description_radio").value = o.description_radio_libre ||
+    (o.description_radio === textesRadio.description_radio ? "" : o.description_radio || "");
+  afficherAspectNormal();
+  poserArteriographie(o);
   var s = o.squelette || {};
   $("aspect_general").value = s.aspect_general || "";
   $("cotes_d").value = s.cotes && s.cotes.droite != null ? s.cotes.droite : "";
   $("cotes_g").value = s.cotes && s.cotes.gauche != null ? s.cotes.gauche : "";
-  poserChips("thorax",    s.thorax_forme ? [s.thorax_forme] : []);
+  poserChips("general", s.signes_generaux);
+  poserChips("cotes", s.cotes?.aspects);
+  poserChips("thorax", s.thorax_forme ? [s.thorax_forme] : []);
   poserChips("vertebres", s.vertebres && s.vertebres.aspects);
   poserChips("os",        s.aspect_os && s.aspect_os.aspects);
   $("vertebres_rem").value = (s.vertebres && s.vertebres.remarques) || "";
@@ -799,6 +926,8 @@ function appliquer(o){
   $("pc_radio").value   = b.pc_radio_mm   != null ? b.pc_radio_mm   : "";
   OS.forEach(function(x){
     var v = b.os_longs ? b.os_longs[x.k] : null;
+    $(x.k + "_moy").readOnly=false;
+    $(x.k + "_moy").value=v?.moyenne ?? "";
     $(x.k + "_d").value = v && v.droite != null ? v.droite : "";
     $(x.k + "_g").value = v && v.gauche != null ? v.gauche : "";
   });
@@ -814,6 +943,11 @@ function appliquer(o){
   recalculer();
 }
 function vider(){
+  $("description_radio").value = "";
+  $("aspect_normal").checked = false;
+  afficherAspectNormal();
+  poserArteriographie({});
+  OS.forEach(o=>$(o.k+"_moy").value="");
   $("terme_sa").value = ""; $("terme_j").value = "";
   ["aspect_general","cotes_d","cotes_g","vertebres_rem","os_rem","remarques",
    "bip_osseux","pc_radio"].forEach(function(id){ $(id).value = ""; });
@@ -982,7 +1116,7 @@ async function autotest(){
   chk("z centré = 0",             zscore(10, 10, 2) === 0);
   chk("z avec sd nul",            zscore(10, 10, 0) === null);
   chk("moyenne D/G",              moyenne(20, 22) === 21);
-  chk("moyenne un seul côté",     moyenne(20, NaN) === 20);
+  chk("moyenne un seul côté",     moyenne(20, NaN) === null);
   chk("moyenne sans mesure",      moyenne(NaN, NaN) === null);
   chk("normDossier 26p0123",      normDossier("26p0123") === "26P0123");
   chk("dossier vide refusé", !dossierOk("  "));
@@ -1007,7 +1141,7 @@ async function autotest(){
   chk("P50 affiché",              $("Femur_p50").textContent === ref24.p.toFixed(1));
   chk("compteur os à 1",          $("tOs").textContent === "1/7");
 
-  set("Femur_d", String(+(ref24.p / 10).toFixed(2))); set("Femur_g", "");
+  set("Femur_d", String(+(ref24.p / 10).toFixed(2))); set("Femur_g", $("Femur_d").value);
   chk("alerte unité affichée",    $("osFix").textContent.indexOf("centimètres") >= 0);
   chk("micromélie dérivée",       $("hpoListe").textContent.indexOf("HP:0002983") >= 0);
   set("Femur_d", String(ref24.p)); set("Femur_g", String(ref24.p));

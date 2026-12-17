@@ -6,9 +6,9 @@ des modules de saisie :
 
 | fichier | module source | tables |
 |---|---|---|
-| `autopsie.json` | `Macro/autopsie.html` | masses d'organes — Guihard-Costa 2002 (GC), Maroun 2017 (MA, par grade de macération), Muller-Brochut 2018 (MB, 12-20 SA) |
-| `biometrie_clinique.json` | `Macro/biometrie_clinique.html` | masse fœtale, pied, VT, VC, PC, BIP, FO, main, PT, PA — mêmes trois sources |
-| `grille_placenta.json` | `micro/grille_placenta.html` | groupe et libellé de chaque signe ; groupe qui atteste chaque section du CR placentaire (`SECTIONS_CR` dans l'extracteur) |
+| `autopsie.json` | `modules/Macro/autopsie.html` | masses d'organes — Guihard-Costa 2002 (GC), Maroun 2017 (MA, par grade de macération), Muller-Brochut 2018 (MB, 12-20 SA) |
+| `biometrie_clinique.json` | `modules/Macro/biometrie_clinique.html` | masse fœtale, pied, VT, VC, PC, BIP, FO, main, PT, PA — mêmes trois sources |
+| `grille_placenta.json` | `modules/micro/grille_placenta.html` | groupe et libellé de chaque signe ; groupe qui atteste chaque section du CR placentaire (`SECTIONS_CR` dans l'extracteur) |
 
 Chaque fichier porte aussi la correspondance champ → clé de table (`champs`,
 `mesures`), les diviseurs d'unité (`mad`, `mbd` : saisie en mm, table en cm)

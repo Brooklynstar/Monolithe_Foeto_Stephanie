@@ -168,6 +168,8 @@ def valeur_champ(c):
         return " — ".join(bouts) or "—"
     if t == "masse2":
         d, g, tot = c.get("droite"), c.get("gauche"), c.get("total")
+        if c.get("id") == "surrenales_masse" and c.get("saisie_totale"):
+            return f"{cr_complet.nombre(tot)} g"
         if d is not None and g is not None:
             return f"{fr(tot)} g (D {fr(d)} / G {fr(g)})"
         return f"{fr(tot)} g"
@@ -532,6 +534,9 @@ def contexte(cx, numero, refs: biometrie.References, modules_attendus):
                   "vu_par": termes_vus,
                   "discordant": len(discordance_terme) > 1},
         "admin": admin,
+        "lecture_encephale": neu.get("lecture_encephale") or {},
+        "parcours_organes": [fiche for doc in (aut, mic, neu)
+                             for fiche in doc.get("parcours_organes") or []],
         "identite": admin.get("identite") or {},
         "circuit": admin.get("circuit") or {},
         "issue": issue,
@@ -597,10 +602,13 @@ def contexte(cx, numero, refs: biometrie.References, modules_attendus):
     selections_autopsie = set(aut.get('normal_items') or ())
     if {'pdf-q137-place', 'pdf-q137-aspect'} <= selections_autopsie:
         selections_autopsie.add('pdf-q137-thymus')
+    # Une phrase bordelaise commune aux anciennes rubriques et au parcours n'est imprimée qu'une fois.
+    deja_coches = {x['id'] for f in ctx['parcours_organes'] if f['mode'] == 'normal' for x in f['items']}
+    selections_autopsie.difference_update(deja_coches)
     ctx_complet = dict(ctx, items_normaux=trame_normale.constatations_externes(trame),
                        normaux_autopsie=[o for k, o in options_autopsie.items()
                                          if k in selections_autopsie])
-    ctx['complet_sections'] = lambda: cr_complet.composition(ctx_complet)
+    ctx['complet_sections'] = lambda: cr_complet.composition(dict(ctx_complet, ecartees=ctx.get('ecartees', [])))
     ctx["propositions"] = propositions(ctx)
     ctx["retenues"], ctx["ecartees"] = ctx["propositions"], []
     return ctx
@@ -619,6 +627,27 @@ def propositions(ctx):
         out.append({"id": id_, "groupe": groupe, "libelle": libelle,
                     "detail": detail or None, "code": code})
 
+    signes_neuro = {}
+    for examen, titre in (("fixation", "Encéphale après fixation"),
+                          ("neuro_micro", "Neuropathologie microscopique")):
+        signes_neuro[examen] = {s["id"]: s for s in cr_complet.signes_neuropathologiques(ctx, examen)
+                               if s.get("id") and s.get("etat") == "present"}
+        for identifiant, signe in signes_neuro[examen].items():
+            p(f"encephale:{identifiant}", titre, signe.get("libelle"), code=" ".join(signe.get("codes", [])) or None)
+    for t in cr_complet.lecture_neuropathologique(ctx, "neuro_micro").get("termes", []):
+        if t.get("id", "").startswith("FOETO:"):
+            p(f"encephale:terme:{t['id']}", "Neuropathologie microscopique", t.get("libelle"), code=t["id"])
+
+    for fiche in ctx.get("parcours_organes", []):
+        if fiche["mode"] != "anormal":
+            continue
+        groupe = {"macro": "Macroscopie", "micro": "Microscopie",
+                  "fixation": "Encéphale après fixation", "neuro_micro": "Neuropathologie microscopique"}[fiche["examen"]]
+        for x in fiche["items"]:
+            est_repris = any(x["id"] == f"remi-{identifiant}" for identifiant in signes_neuro.get(fiche["examen"], {}))
+            if x["presence"] == "present" and not x.get("complement") and not est_repris:
+                p(f"org:{fiche['id']}:{x['id']}", groupe, x["libelle"],
+                  " — ".join(filter(None, (fiche["titre"], x.get("section"), x["groupe"]))), " ".join(x["codes"]) or None)
     for a in ctx["clinique"]["anormaux"]:
         if a["codes"]:
             for x in a["codes"]:

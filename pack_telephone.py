@@ -5,7 +5,7 @@ téléphone ou la tablette d'autopsie — et pack_telephone.zip à côté.
 
     python3 pack_telephone.py
 
-Ce sont des COPIES des fichiers de Macro/ et Radio/ : la source reste là-bas,
+Ce sont des COPIES des fichiers de modules/Macro/ et modules/Radio/ : la source reste là-bas,
 le pack se refait après chaque diffusion d'un module. Le hook pre-commit
 refuse un commit où une copie ne correspond plus à sa source.
 """
@@ -17,14 +17,14 @@ from pathlib import Path
 ICI = Path(__file__).resolve().parent
 PACK = ICI / "pack_telephone"
 
-# Ordre de l'examen. administratif (bureau) et micro/ (microscope) n'y sont pas.
+# Ordre de l'examen. administratif (bureau) et modules/micro/ (microscope) n'y sont pas.
 MODULES = [
-    "Macro/examen_clinique.html",
-    "Macro/biometrie_clinique.html",
-    "Radio/radio.html",
-    "Macro/autopsie.html",
-    "Macro/neuropath.html",
-    "Macro/macro_placenta.html",
+    "modules/Macro/examen_clinique.html",
+    "modules/Macro/biometrie_clinique.html",
+    "modules/Radio/radio.html",
+    "modules/Macro/autopsie.html",
+    "modules/Macro/neuropath.html",
+    "modules/Macro/macro_placenta.html",
 ]
 
 LISEZMOI = """# Pack téléphone — modules de salle
@@ -41,7 +41,7 @@ qu'on recopie ensuite dans `hub/arrivee/` de l'ordinateur — ou qu'on glisse su
 la page du hub. Le numéro de dossier est libre. Ajouter `?selftest=1` à
 l'adresse d'un module pour vérifier qu'il est intact (bandeau vert).
 
-Copies des fichiers de Macro/ et Radio/ du dépôt Monolithe_Foeto ; en cas de
+Copies des fichiers de modules/Macro/ et modules/Radio/ du dépôt Monolithe_Foeto ; en cas de
 doute, la source fait foi. Empreintes SHA-256 dans `EMPREINTES.txt`.
 """
 

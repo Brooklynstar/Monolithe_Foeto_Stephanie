@@ -17,11 +17,10 @@ Ce guide s’adresse à la DSI et à l’équipe de fœtopathologie. Il décrit 
 | --- | --- |
 | `serveur.bat` à la racine | Point d’entrée quotidien |
 | `hub/app/` et ses sous-dossiers de code, dont `web/`, `gabarits/` et `migrations/` | Application, lanceur Windows, référentiel immunohistochimique, modèles et schéma |
-| `admin/`, `Macro/`, `Radio/` et `micro/` | Formulaires et grilles, avec leurs ressources associées |
+| `modules/admin/`, `modules/Macro/`, `modules/Radio/` et `modules/micro/` | Formulaires et grilles, avec leurs ressources associées |
 | `hub/references/` | Tables de référence utilisées par les calculs avec la disposition par défaut |
 | `hub/app/python/wheels/` | Roues Windows préparées et validées pour le poste |
 | `LICENSE` et le présent guide | Licence et procédure |
-| `hub/exemples/DEMO_SLO_001.json`, facultatif | Dossier de démonstration fictif pour les essais |
 
 Conserver cette arborescence. Un lot constitué du seul dossier `hub/app/` ne contient pas les modules cliniques.
 

@@ -1,0 +1,26 @@
+html .wrap > :not(.page-neuro) { display:none !important; }
+html .wrap { padding:0; max-width:none; }
+body { margin:0; background:var(--paper); }
+.page-neuro { display:flow-root; padding:4px 2px 8px; }
+.page-neuro h2 { margin:12px 0 8px; }
+.page-neuro section { padding:6px; margin:0; border:0; }
+.page-neuro section h2, .page-neuro .tally, .page-neuro .n { display:none; }
+.rubrique-neuro { border:1px solid #bdd0cd; border-radius:8px; padding:8px 12px; margin:8px 0; }
+.rubrique-neuro summary { color:var(--drape); cursor:pointer; font-weight:650; }
+.rubrique-neuro[open] > summary { margin-bottom:8px; }
+.rubrique-neuro .aide-neuro { border:0; padding:2px 4px; max-width:76ch; font-size:13px; }
+.aide-neuro p { margin:4px 0; }
+.page-neuro .normal-bordeaux { display:flex; align-items:baseline; gap:8px; margin:10px 0; font-size:15px; }
+.page-neuro .normal-bordeaux input[type=checkbox] { width:auto; }
+.neuro-volets { display:flex; gap:8px; margin:14px 0; }
+.page-neuro .chip.sugg { display:inline-flex; position:static; width:auto; max-height:none; overflow:visible; }
+.page-neuro .seulement-gyration > :not(#mesure), .seulement-gyration #mesure > :not(#mesOpts) { display:none; }
+.page-neuro #prelevement > .sousTitre { display:none; }
+[data-volet-neuro=macro] .page-neuro #blocsBloc,
+[data-volet-neuro=macro] .page-neuro #coteBloc,
+[data-volet-neuro=macro] .page-neuro #vPrelevement { display:none; }
+#signes > .sousTitre, #signes details > .item > .head .lbl { display:none; }
+/* La rubrique anatomique peut être ouverte sans cocher Oui ou Non. */
+.page-neuro [hidden] { display:none !important; }
+.page-neuro #signes details[open] .unfold[hidden] { display:block !important; }
+.neuro-volets [aria-pressed=true] { color:white; background:var(--drape); }

@@ -832,6 +832,8 @@ function champHTML(c){
   } else if (c.t === "masse"){
     h += '<div class="mes"><input type="text" inputmode="decimal" id="m_' + c.id + '" autocomplete="off">' +
          '<span class="u">g</span></div><div class="zs" id="zs_' + c.id + '"></div>';
+  } else if (c.id === "surrenales_masse"){
+    h += '<input type="hidden" id="m_surrenales_masse"><input type="hidden" id="m_surrenales_masse_d"><input type="hidden" id="m_surrenales_masse_g"><div class="zs" id="zs_surrenales_masse"></div>';
   } else if (c.t === "masse2"){
     h += '<div class="row">' +
            '<div class="field mes"><label for="m_' + c.id + '_d">Droite</label>' +
@@ -871,6 +873,7 @@ function champHTML(c){
 
 /* ── Verrou ───────────────────────────────────────────────────────────────── */
 function verrouiller(ouvert){
+  window.parcours?.ouvrir(ouvert);
   $("normauxAutopsie").hidden = !ouvert;
   ETAPES.forEach(function(e){ $("sec_" + e.id).classList.toggle("off", !ouvert); });
   $("secContexte").classList.toggle("off", !ouvert);
@@ -948,6 +951,9 @@ function afficherTrameAutopsie(){
     etape.champs.filter(c => c.t === "chips").forEach(c => majVoletAutopsie(c.id));
 }
 function incompatibleTrame(option){
+  // Une sélection globale de l'ancienne rubrique ne doit pas contredire le parcours.
+  if(window.parcours?.collecter().some(f=>f.mode==="anormal" &&
+      window.parcours.couvre(f.id,option.id))) return true;
   return option.cibles.some(id => {
     const c = champDef(id);
     if (!c) return false;
@@ -1040,6 +1046,7 @@ function zs(c, v){
   return out.filter(function(x){ return x.z !== null; });
 }
 function masseDe(c){
+  if(c.id==="surrenales_masse") return num($("m_surrenales_masse").value);
   var v = lire(c);
   if (c.t === "masse2"){
     if (v.d == null && v.g == null) return null;
@@ -1056,6 +1063,7 @@ function lignesPoids(c){
         '" data-masse-source="' + id + '" aria-label="' + esc(label + " (g)") + '">') +
       '</td><td id="table_p_' + c.id + suffixe + '"></td><td id="table_z_' + c.id + suffixe + '"></td></tr>';
   }
+  if(c.id==="surrenales_masse") return ligne("Poids total des deux surrénales", "", false).replace("</th>", '<small id="ancien_adrenal" style="display:block"></small></th>');
   if (c.t === "masse") return ligne(c.l, "", false);
   return ligne(c.l + " — droite", "_d", false) + ligne(c.l + " — gauche", "_g", false) +
     ligne(c.l + " — total", "", true);
@@ -1074,13 +1082,17 @@ function resultatPoids(cellule, resultats, formater){
   cellule.replaceChildren(...fragments);
 }
 function majTablePoids(c, poids, resultats){
-  const suffixes = c.t === "masse2" ? ["_d", "_g"] : [""];
+  if(c.id==="surrenales_masse"){
+    const v=lire(c);
+    $("ancien_adrenal").textContent = v.d==null && v.g==null ? "" : "Anciennes mesures conservées · D "+(v.d??"—")+" / G "+(v.g??"—")+" g";
+  }
+  const suffixes = c.t === "masse2" && c.id !== "surrenales_masse" ? ["_d", "_g"] : [""];
   for (const suffixe of suffixes){
     const id = "m_" + c.id + suffixe;
     const cible = $("table_" + id);
     if (cible.value !== $(id).value) cible.value = $(id).value;
   }
-  if (c.t === "masse2")
+  if (suffixes.length===2)
     $("table_total_" + c.id).value = poids == null ? "" : String(poids).replace(".", ",");
   resultatPoids($("table_p_" + c.id), resultats, z =>
     Number.isInteger(terme()) ? Percentiles.formater(Percentiles.calculer(z)) : "");
@@ -1318,6 +1330,7 @@ function majTallies(){
     var vus = e.champs.filter(function(c){
       var v = lire(c);
       if (c.t === "chips") return v.length > 0;
+      if (c.id==="surrenales_masse" && masseDe(c)!=null) return true;
       if (c.t === "masse2") return v.d != null || v.g != null;
       return v != null;
     }).length;
@@ -1433,6 +1446,7 @@ function exportChamp(c){
   }
   else if (c.t === "masse2"){
     o.droite = v.d; o.gauche = v.g;
+    if(c.id==="surrenales_masse") o.saisie_totale = true;
     o.total = masseDe(c);
     o.zscores = zsObjet(c, o.total);
     Object.assign(o, percentilesObjet(c, o.total));
@@ -1465,6 +1479,7 @@ function zsObjet(c, v){
 }
 function collecter(){
   return {
+    parcours_organes: window.parcours?.collecter() ?? parcoursHorsHub,
     schema_version: SCHEMA,
     module: MODULE,
     module_version: VERSION,
@@ -1485,7 +1500,10 @@ function collecter(){
     })
   };
 }
+var parcoursHorsHub = [];
 function appliquer(o){
+  parcoursHorsHub=o.parcours_organes || [];
+  window.parcours?.appliquer(parcoursHorsHub);
   cochesTrame.clear();
   (o.normal_items || []).forEach(id => cochesTrame.add(id));
   if (cochesTrame.has("pdf-q137-place") && cochesTrame.has("pdf-q137-aspect")){
@@ -1511,7 +1529,12 @@ function appliquer(o){
         if (box.hasAttribute("data-volet")) box.dataset.volet = "";
         poserChips(c.id, x.valeurs, x.hpo);
       }
-      else if (c.t === "masse2") ecrire(c, { d: x.droite, g: x.gauche });
+      else if (c.t === "masse2"){
+        ecrire(c, { d: x.droite, g: x.gauche });
+        if(c.id==="surrenales_masse")
+          $("m_surrenales_masse").value = "total" in x ? (x.total ?? "") :
+            (x.droite!=null && x.gauche!=null ? +x.droite + +x.gauche : "");
+      }
       else if (c.t === "masse") ecrire(c, x.grammes);
       else ecrire(c, x.valeur);
       if (c.prelevements) poserChips(c.id, x.prelevements);
@@ -1528,6 +1551,9 @@ function appliquer(o){
   rendreCliches();
 }
 function vider(){
+  parcoursHorsHub=[];
+  window.parcours?.appliquer();
+  $("m_surrenales_masse").value="";
   cochesTrame.clear();
   afficherTrameAutopsie();
   ETAPES.forEach(e => { $("normaux_" + e.id).open = false; });
